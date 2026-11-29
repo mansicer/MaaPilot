@@ -108,8 +108,9 @@ def main() -> int:
             return 13
         while lib.AsstRunning(handle):
             time.sleep(0.5)
-        emit({"event": "done", "stopped": bool(stopped)})
-        return 14 if stopped else 0
+        was_stopped = bool(stopped)                     # 只看一次：报出去的和退出码要一致（信号可能正好在这中间到）
+        emit({"event": "done", "stopped": was_stopped})
+        return 14 if was_stopped else 0
     finally:
         lib.AsstDestroy(handle)
 

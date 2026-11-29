@@ -284,7 +284,7 @@ class CoreRun:
     error: str | None = None                    # 子进程起不来、加载 / 连接 / 参数失败
     version: str | None = None
     warnings: list[str] = field(default_factory=list)  # 这次运行里 MaaCore 自己日志（debug/asst.log）的 WRN / ERR 行
-    exit_crash: bool = False                    # 任务跑完之后子进程才崩（退出码非 0）：不算失败，见 run_task
+    exit_crash: bool = False                    # 任务跑完之后子进程才异常退出（退出码非 0）：不算失败，见 run_task
 
     @property
     def finished(self) -> bool:
@@ -351,10 +351,12 @@ def run_task(task: str, params: dict, *, label: str, timeout_s: float) -> CoreRu
                   version=next((e["version"] for e in events if e.get("event") == "version"), version),
                   warnings=_core_warnings(core_log, log_start))
     if not timed_out and proc.returncode and run.finished:
-        # MaaCore 6.23 在 macOS 上任务跑完、销毁实例时偶发崩溃（mutex lock failed）：done 已经报了，结果都在回调里，
-        # 做成没做成由调用方按回调判。没报 done 就退出的（加载 / 连接 / 参数失败、中途死掉）、被叫停的照旧算失败。
+        # MaaCore 6.23 在 macOS 上任务跑完之后、进程退出前会崩（mutex lock failed，#47）：done 已经报了，回调也都收下了，
+        # 做成没做成由调用方按回调判（没给结果的它照样报失败）。没报 done 就退出的（加载 / 连接 / 参数失败、中途死掉）、
+        # 被叫停的、超时的照旧算失败。
         run.exit_crash = True
-        run.warnings.append(f"MaaCore 跑完任务后退出时崩溃（子进程退出码 {proc.returncode}），结果按它已经回报的算")
+        with log.open("a", encoding="utf-8") as f:
+            f.write(f"\n# MaaCore 跑完任务后异常退出（子进程退出码 {proc.returncode}）；结果按它已经回报的算\n")
     elif not timed_out and proc.returncode:
         run.error = RUNNER_EXIT.get(proc.returncode, f"MaaCore 子进程退出码 {proc.returncode}")
         if proc.returncode == 10 and WINDOWS:

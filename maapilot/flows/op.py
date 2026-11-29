@@ -212,6 +212,8 @@ def progress_result(name: str, steps: list[str], run, plan: dict | None = None) 
             "training_started": any(r["detail"] in ("Completed", "PrerequisiteTraining") and r["step"].startswith("技能")
                                     and "专" in r["step"] for r in rows),
             "core": run.version, "log": rel(run.log), "duration_s": run.duration_s}
+    if run.exit_crash:                                  # 跑完之后 MaaCore 才异常退出：结果照下面判，这件事也告诉 agent
+        data["exit_crash"] = True
     if run.timed_out:
         raise CliError("maa_failed", f"干员培养超时（{PROGRESS_TIMEOUT_S // 60} 分钟），已停下", exit=FAILED, data=data,
                        hint="screen shot 看看停在哪；log 里是 MaaCore 的全部回报")
