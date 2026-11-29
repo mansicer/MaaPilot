@@ -278,6 +278,71 @@ def test_run_task_exit_code_explained(monkeypatch, tmp_path):
     assert run.error == "MaaCore 连不上模拟器" and not run.ok
 
 
+_DONE_THEN = """
+    import json, os, sys
+    sys.stdin.read()
+    print(json.dumps({"msg": 20003, "details": {"what": "OperProgressSummary", "details": {"success": 1}}}))
+    print(json.dumps({"event": "done", "stopped": %s}), flush=True)
+    %s
+"""
+
+
+@pytest.mark.parametrize("leave", ["os.abort()", "sys.exit(1)"])
+def test_run_task_crash_after_done_is_not_an_error(monkeypatch, tmp_path, leave):
+    # MaaCore 6.23 在 macOS 上跑完任务、销毁实例时偶发崩溃（#47）：done 已经报了，不算失败
+    _fake_core(monkeypatch, tmp_path, _DONE_THEN % ("False", leave))
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert run.returncode and run.finished and run.exit_crash
+    assert run.error is None and run.ok and "退出时崩溃" in run.warnings[-1]
+    assert run.extra("OperProgressSummary") == [{"success": 1}]
+
+
+def test_run_task_crash_without_done_is_still_an_error(monkeypatch, tmp_path):
+    _fake_core(monkeypatch, tmp_path, """
+        import json, os, sys
+        sys.stdin.read()
+        print(json.dumps({"msg": 20003, "details": {"what": "OperProgressSummary", "details": {"success": 1}}}),
+              flush=True)
+        os.abort()
+    """)
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert not run.finished and not run.exit_crash and not run.ok
+    assert run.error and "退出码" in run.error
+
+
+def test_run_task_stopped_is_still_an_error(monkeypatch, tmp_path):
+    _fake_core(monkeypatch, tmp_path, _DONE_THEN % ("True", "sys.exit(14)"))
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert not run.finished and not run.exit_crash and not run.ok and run.error == "任务被叫停"
+
+
+def test_run_task_clean_exit_after_done_is_unchanged(monkeypatch, tmp_path):
+    _fake_core(monkeypatch, tmp_path, _DONE_THEN % ("False", ""))
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert run.ok and run.finished and not run.exit_crash and run.warnings == []
+
+
+def test_exit_crash_leaves_the_verdict_to_the_reported_steps(ops):
+    _, steps = op.progress_plan("能天使", 1, 7, None)
+    done = [{"event": "done", "stopped": False}]
+
+    def crashed(*messages):
+        run = core_run(*messages, returncode=1, exit_crash=True)
+        run.events.extend(done)
+        return run
+    d = op.progress_result("能天使", steps, crashed(detail("Success", "Completed", elite=1),
+                                                  detail("Success", "Completed"), summary(success=2)))
+    assert d["summary"] == {"success": 2, "failed": 0, "skipped": 0}
+    with pytest.raises(CliError) as e:                     # 真没做成的照旧报失败
+        op.progress_result("能天使", steps, crashed(detail("Success", "Completed", elite=1),
+                                                  detail("Failed", "ResourceInsufficient"),
+                                                  summary(success=1, failed=1)))
+    assert e.value.code != "maa_failed" and e.value.data["steps"][1]["result"] == "Failed"
+    with pytest.raises(CliError) as e:                     # 没给结果的也是
+        op.progress_result("能天使", steps, crashed())
+    assert e.value.code == "maa_failed"
+
+
 def test_run_task_without_core():
     run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
     assert run.error == "没装单独的 MaaCore"
