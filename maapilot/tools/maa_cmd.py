@@ -87,7 +87,8 @@ def resolve_stage(code: str) -> tuple[str, dict]:
         not_yet = "活动列表里还没有" in ref.reason
         raise CliError("maa_unsupported_stage", ref.reason, exit=FAILED,
                        hint=("MAA 一般活动开始后一两天更新；明天再试，或者手动进关卡页用代理" if not_yet else
-                             "换 MAA 支持的关，或者手动进关卡页用代理"),
+                             "这不代表这关没三星过。换 MAA 支持的关；非这关不可就手动进关卡页看“代理指挥”能不能勾，"
+                             "能勾就直接代理，不用重打"),
                        data={"stage": ref.code, "stage_id": ref.stage_id, "reason": ref.reason})
     if days is not None:
         wd = calendar.game_weekday()

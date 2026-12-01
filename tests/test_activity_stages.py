@@ -130,6 +130,7 @@ def test_maa_cmd_resolve_stage(maa_file):
         maa_cmd.resolve_stage("YW-3")
     assert e.value.code == "maa_unsupported_stage" and e.value.exit == 1
     assert "YW-4、YW-6、YW-7、YW-8" in e.value.message and "手动进关卡页" in e.value.hint
+    assert "不代表这关没三星过" in e.value.hint and "不用重打" in e.value.hint   # 别让 agent 以为要重打一遍
 
     maa_file({"SSReopen": reopen_at()})
     with pytest.raises(CliError) as e:
