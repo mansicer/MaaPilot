@@ -269,7 +269,7 @@ v0.1 的 `schedule`、`unseen_problems`、`session` 去掉了（不再自己定�
 `config.yaml` 的 `daily.params.<任务>` 会先合进默认参数，`--params` 最后合。理智液（`--medicine N`）：用户第一次同意后按记忆办。
 认得出的资源本 / 芯片本今天不开时不跑 MAA，直接退出码 1（`not_open`，`data.open_weekdays`）。
 活动关按 MAA 的活动列表判断（见「data」的活动关）：MAA 导航不了的（列表里还没有这期活动、这期只支持别的几关、活动没开始或已结束）不跑 MAA，
-退出码 1（`maa_unsupported_stage`，`data: {stage, stage_id, reason}`；hint：MAA 一般活动开始后一两天更新，或手动进关卡页用代理）。数据表里认不出的编号原样交给 MAA。
+退出码 1（`maa_unsupported_stage`，`data: {stage, stage_id, reason}`；hint：列表里还没有这期的，MAA 一般活动开始后一两天更新；只支持别的几关的，不代表这关没三星过，换 MAA 支持的关，或手动进关卡页看“代理指挥”能不能勾）。数据表里认不出的编号原样交给 MAA。
 
 maa-cli 用本项目自己的配置目录 `private/maa-config/`（经 `MAA_CONFIG_DIR` 传给 maa-cli，不动用户原有的 maa-cli 配置）；
 任务文件每次生成为 `private/maa-config/tasks/maapilot-<任务>.toml`，maa-cli 的日志在 `private/log/maa/<YYYYmmdd-HHMMSS>-<任务>.log`。
