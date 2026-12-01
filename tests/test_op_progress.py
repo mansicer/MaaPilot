@@ -278,6 +278,119 @@ def test_run_task_exit_code_explained(monkeypatch, tmp_path):
     assert run.error == "MaaCore 连不上模拟器" and not run.ok
 
 
+# 假 runner 怎么"崩"：不用 os.abort()（macOS 上每次都留一份崩溃报告）。一种是被信号结束（退出码为负 / Windows 上是信号值），
+# 一种是自己带着非 0 退出码走（真机上见过退出码 1）。
+_KILLED = "import signal; os.kill(os.getpid(), getattr(signal, 'SIGKILL', signal.SIGTERM))"
+_EXIT_1 = "os._exit(1)"
+
+
+def _runner(*messages, done: bool | None = False, leave: str = "") -> str:
+    """假 runner 脚本：回报 messages，done 不是 None 就报 done(stopped=done)，然后按 leave 退出。"""
+    lines = ["import json, os, sys, time", "sys.stdin.read()"]
+    lines += [f"print({json.dumps(json.dumps(m, ensure_ascii=False))})" for m in messages]
+    if done is not None:
+        lines.append(f"print(json.dumps({{'event': 'done', 'stopped': {done!r}}}))")
+    lines += ["sys.stdout.flush()", leave]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("leave", [_KILLED, _EXIT_1], ids=["killed", "exit-1"])
+def test_run_task_exit_after_done_is_not_an_error(monkeypatch, tmp_path, leave):
+    # MaaCore 6.23 在 macOS 上跑完任务之后、退出前会崩（#47）：done 已经报了，不算失败
+    _fake_core(monkeypatch, tmp_path, _runner(summary(success=1), leave=leave))
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert run.returncode and run.finished and run.exit_crash and run.error is None and run.ok
+    assert run.extra("OperProgressSummary")[0]["success"] == 1
+    assert f"退出码 {run.returncode}" in run.log.read_text(encoding="utf-8").splitlines()[-1]
+
+
+def test_run_task_exit_without_done_is_still_an_error(monkeypatch, tmp_path):
+    _fake_core(monkeypatch, tmp_path, _runner(summary(success=1), done=None, leave=_KILLED))
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert not run.finished and not run.exit_crash and not run.ok
+    assert run.error and "退出码" in run.error
+
+
+@pytest.mark.parametrize("leave, error", [("sys.exit(14)", "任务被叫停"), (_KILLED, None)], ids=["exit-14", "killed"])
+def test_run_task_stopped_is_still_an_error(monkeypatch, tmp_path, leave, error):
+    _fake_core(monkeypatch, tmp_path, _runner(summary(success=1), done=True, leave=leave))
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert not run.finished and not run.exit_crash and not run.ok
+    assert run.error == error if error else "退出码" in run.error
+
+
+def test_run_task_done_without_stopped_flag_does_not_count(monkeypatch, tmp_path):
+    _fake_core(monkeypatch, tmp_path, """
+        import json, os, sys
+        sys.stdin.read()
+        print(json.dumps({"event": "done"}), flush=True)
+        os._exit(1)
+    """)
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert not run.finished and not run.exit_crash and run.error
+
+
+def test_run_task_clean_exit_after_done_is_unchanged(monkeypatch, tmp_path):
+    _fake_core(monkeypatch, tmp_path, _runner(summary(success=1)))
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
+    assert run.ok and run.finished and not run.exit_crash and run.returncode == 0
+    assert "退出码" not in run.log.read_text(encoding="utf-8")
+
+
+def test_run_task_hang_after_done_is_a_timeout(monkeypatch, tmp_path):
+    # 报了 done 之后卡住不退出：照旧算超时，不当成"跑完后异常退出"
+    _fake_core(monkeypatch, tmp_path, _runner(summary(success=1), leave="time.sleep(30)"))
+    run = maacore.run_task("OperProgress", {}, label="t", timeout_s=2)
+    assert run.timed_out and run.finished and not run.exit_crash and not run.ok
+
+
+def _progress_through_cli(monkeypatch, tmp_path, capsys, script: str) -> tuple[int, dict]:
+    """`op progress 能天使 --elite 1 --skill-level 7` 走到底，MaaCore 子进程换成 script。"""
+    from maapilot.tools import maa_cmd
+    _fake_core(monkeypatch, tmp_path, script)
+    monkeypatch.setattr(maacore, "find", lambda: ("v6.19.0", maacore.root() / "v6.19.0" / "rt"))
+    monkeypatch.setattr(maa_cmd, "go_home", lambda: True)
+    code = cli.main(["op", "progress", "能天使", "--elite", "1", "--skill-level", "7"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("leave", [_KILLED, _EXIT_1], ids=["killed", "exit-1"])
+def test_op_progress_succeeds_when_core_dies_after_finishing(ops, fake_device, monkeypatch, tmp_path, capsys, leave):
+    code, out = _progress_through_cli(monkeypatch, tmp_path, capsys, _runner(
+        detail("Success", "Completed", elite=1), detail("Success", "Completed"), summary(success=2), leave=leave))
+    d = out["data"]
+    assert code == 0 and out["ok"] and d["exit_crash"] is True and d["home"] is True
+    assert [r["result"] for r in d["steps"]] == ["Success", "Success"]
+    assert d["summary"] == {"success": 2, "failed": 0, "skipped": 0}
+    rows = [json.loads(x) for x in next(paths.LOGS.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["result"]["exit_crash"] is True
+
+
+def test_op_progress_clean_exit_has_no_exit_crash(ops, fake_device, monkeypatch, tmp_path, capsys):
+    code, out = _progress_through_cli(monkeypatch, tmp_path, capsys, _runner(
+        detail("Success", "Completed", elite=1), detail("Success", "Completed"), summary(success=2)))
+    assert code == 0 and "exit_crash" not in out["data"]
+
+
+def test_op_progress_real_failure_still_fails_after_exit_crash(ops, fake_device, monkeypatch, tmp_path, capsys):
+    code, out = _progress_through_cli(monkeypatch, tmp_path, capsys, _runner(
+        detail("Success", "Completed", elite=1), detail("Failed", "ResourceInsufficient"),
+        summary(success=1, failed=1), leave=_KILLED))
+    assert code == 1 and out["error"]["code"] == "short_materials" and out["data"]["exit_crash"] is True
+
+
+def test_op_progress_no_result_still_fails_after_exit_crash(ops, fake_device, monkeypatch, tmp_path, capsys):
+    code, out = _progress_through_cli(monkeypatch, tmp_path, capsys, _runner(leave=_KILLED))
+    assert code == 1 and out["error"]["code"] == "maa_failed" and "没给结果" in out["error"]["message"]
+
+
+def test_op_progress_death_mid_task_still_fails(ops, fake_device, monkeypatch, tmp_path, capsys):
+    code, out = _progress_through_cli(monkeypatch, tmp_path, capsys, _runner(
+        detail("Success", "Completed", elite=1), detail("Success", "Completed"), summary(success=2),
+        done=None, leave=_KILLED))
+    assert code == 1 and out["error"]["code"] == "maa_failed" and "exit_crash" not in out["data"]
+
+
 def test_run_task_without_core():
     run = maacore.run_task("OperProgress", {}, label="t", timeout_s=30)
     assert run.error == "没装单独的 MaaCore"

@@ -687,6 +687,8 @@ MaaCore 自己读练度：已经到了的项报 `AlreadySatisfied`，什么都�
 第一条没做成的（前面的都做成了）是专精、报 `RecognitionFailed`（MaaCore 的训练室选人只认卡片上的名字，在基建设施里工作的干员卡片上显示的是设施名，它就找不到人）时，
 命令自动改用 `op mastery` 的流程开同一级（`data.fallback`：`{command: "op mastery", reason, …op mastery 的 data}`；`steps` 里仍是 MaaCore 的原话）。
 兜底开成了退出码 0、`training_started` 跟着它；兜底也没做成就报它的错，`error.message` 两边的原因都写上。精英化、技能等级不进训练室，不兜底。
+MaaCore 跑完任务、回报完结果之后才异常退出的（v6.23 在 macOS 上退出时会崩）不算失败：成败照它已经回报的各步判，
+`data` 里多一个 `"exit_crash": true`，`data.log` 末尾记着退出码。没跑完就退出、被叫停、超时照旧是 `maa_failed`。
 
 ```json
 // op upgrade
@@ -702,6 +704,7 @@ MaaCore 自己读练度：已经到了的项报 `AlreadySatisfied`，什么都�
            {"step": "技能3 专2", "result": "Success", "detail": "AlreadySatisfied", "text": "本来就到了", "skill_mastery": [0, 0, 2]}],
  "summary": {"success": 3, "failed": 0, "skipped": 0}, "training_started": false, "core": "v6.19.0",
  "log": "private/log/maa/…-op-progress.log", "duration_s": 20.5, "home": true}
+// （MaaCore 跑完之后才异常退出时多一个 "exit_crash": true）
 // craft
 {"item": "聚酸酯块", "count": 3, "times": 3, "station": "WORKSHOP", "shot": "…", "verified": true}
 {"item": "辅助双芯片", "count": 2, "station": "MANUFACTURE", "made": 2, "original": "赤金", "restored": true}

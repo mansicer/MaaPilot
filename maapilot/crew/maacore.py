@@ -284,10 +284,16 @@ class CoreRun:
     error: str | None = None                    # 子进程起不来、加载 / 连接 / 参数失败
     version: str | None = None
     warnings: list[str] = field(default_factory=list)  # 这次运行里 MaaCore 自己日志（debug/asst.log）的 WRN / ERR 行
+    exit_crash: bool = False                    # 任务跑完之后子进程才异常退出（退出码非 0）：不算失败，见 run_task
+
+    @property
+    def finished(self) -> bool:
+        """子进程报过 done 且不是被叫停的：整条任务跑完了、MaaCore 自己停下的（之后才销毁实例、退出）。"""
+        return any(e.get("event") == "done" and e.get("stopped") is False for e in self.events)
 
     @property
     def ok(self) -> bool:
-        return self.error is None and not self.timed_out and self.returncode == 0
+        return self.error is None and not self.timed_out and (self.returncode == 0 or self.exit_crash)
 
     def extra(self, what: str) -> list[dict]:
         """SubTaskExtraInfo 里 what 为指定值的 details。"""
@@ -344,7 +350,14 @@ def run_task(task: str, params: dict, *, label: str, timeout_s: float) -> CoreRu
     run = CoreRun(proc.returncode, events, messages, log, round(time.monotonic() - t0, 1), timed_out=timed_out,
                   version=next((e["version"] for e in events if e.get("event") == "version"), version),
                   warnings=_core_warnings(core_log, log_start))
-    if not timed_out and proc.returncode:
+    if not timed_out and proc.returncode and run.finished:
+        # MaaCore 6.23 在 macOS 上任务跑完之后、进程退出前会崩（mutex lock failed，#47）：done 已经报了，回调也都收下了，
+        # 做成没做成由调用方按回调判（没给结果的它照样报失败）。没报 done 就退出的（加载 / 连接 / 参数失败、中途死掉）、
+        # 被叫停的、超时的照旧算失败。
+        run.exit_crash = True
+        with log.open("a", encoding="utf-8") as f:
+            f.write(f"\n# MaaCore 跑完任务后异常退出（子进程退出码 {proc.returncode}）；结果按它已经回报的算\n")
+    elif not timed_out and proc.returncode:
         run.error = RUNNER_EXIT.get(proc.returncode, f"MaaCore 子进程退出码 {proc.returncode}")
         if proc.returncode == 10 and WINDOWS:
             run.error += f"（{VCREDIST_HINT}）"
