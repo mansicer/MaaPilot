@@ -133,7 +133,9 @@
 - 待实测：
   - 全新未初始化环境下的 `/maapilot-setup` 首句初始化流程；
   - 多日连续运行的稳定性，以及电脑睡眠唤醒后守护定时的表现；
-  - macOS 平台的实机验证。
+  - macOS 平台的实机验证；
+  - 用 `.agents/hooks.json`（`SessionStart` + `PreToolUse`）补齐启动检查以及 `guard allow`（`force_ask`）/ `private/skland.json`（`deny`）护栏；
+  - 用 Antigravity 2.0 的 Scheduled Automations（`sidecar.json` + `--reuse-conversation`）替代会话内 `schedule`，验证应用重启后的持久定时。
 
 ### ZCode
 

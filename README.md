@@ -85,7 +85,7 @@ MaaPilot 不绑定具体 Harness，但使用到的模型和 Harness 应该满足
 
 #### Antigravity [[Website]](https://antigravity.google) [[Doc]](docs/harnesses/antigravity.md)
 
-将项目文件夹打开并设为当前活动工作区（Active Workspace）即可使用 Antigravity，支持通过会话定时跑日常，需要保持应用和会话开启。
+将项目文件夹打开并设为当前活动工作区（Active Workspace）即可使用（定时日常推荐使用 Antigravity 2.0 桌面端或 IDE）。**使用前请在项目级设置（`Settings → Projects`）中将 MaaPilot 工作区的 Permission Preset 设为 Turbo**（关闭终端沙箱并自动执行，不影响其他项目；若仅想关闭沙箱、保留手动确认可选 **Request Review**，否则连模拟器 ADB、调用 `.venv` 及无人值守定时日常会被沙箱拦截）。支持通过会话内定时跑日常，需要保持应用和会话开启（应用重启后定时不会自动恢复）。全自动模式下花钱（合成玉、源石）不弹确认，靠程序事后对账。目前为实验支持。
 
 <a id="zcode"></a>
 
