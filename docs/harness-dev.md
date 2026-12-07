@@ -133,10 +133,11 @@
 - 2026-12-08（macOS + 安卓模拟器实机验证）：
   - 工作区发现与沙箱行为：自动注入 `AGENTS.md` 与 `.agents/skills/` 下全部 11 个 `maapilot-*` 技能，`/maapilot-setup` 可直接触发；默认开启终端沙箱时 `.venv/bin/maapilot` 报 `operation not permitted`（需 `BypassSandbox: true`），调整 Permission Preset 关闭沙箱后在同一会话内立即生效，可直接运行 `doctor` / `update check` / `screen shot`。
   - 截图、后台回调与定时：`screen shot` + `read_file` 读图清晰；`run_command`（`WaitMsBeforeAsync: 500`）后台执行完整 `doctor` 结束后自动唤醒并回传完整 JSON；`schedule` 一次性计时（`DurationSeconds: 5`）与守护 cron（`CronExpression`、`IsDaemon: true`、`ExactTiming: true`）均从空闲状态准时唤醒（cron 零秒误差），`manage_task`（`list` / `kill`）核对与清理正常。
+  - 完整手动日常链路：后台跑通完整 `daily run`（`startup`、`recruit`、`infrast`、`mall`、`annihilation`、`box`，约 13 分钟）与目标刷图 `maa fight DS-6 --times 5`（约 10.6 分钟），随后经 `goals update`、`input home` + `read_file` 核对首页签到、`maa award`、`guard check` 对账与 `daily done` 收尾，各阶段后台命令均自动唤醒会话完成衔接。
 - 待实测：
   - 全新未初始化环境下的 `/maapilot-setup` 首句初始化流程；
   - 多日连续运行的稳定性，以及电脑睡眠唤醒后守护定时的表现；
-  - macOS 平台的完整定时 `daily run` 流程；
+  - macOS 平台的完整无人值守定时 `daily run --trigger schedule` 流程；
   - 用 `.agents/hooks.json`（`SessionStart` + `PreToolUse`）补齐启动检查以及 `guard allow`（`force_ask`）/ `private/skland.json`（`deny`）护栏；
   - 用 Antigravity 2.0 的 Scheduled Automations（`sidecar.json` + `--reuse-conversation`）替代会话内 `schedule`，验证应用重启后的持久定时。
 
