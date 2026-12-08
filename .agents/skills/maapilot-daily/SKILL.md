@@ -81,7 +81,10 @@ harness 的定时到点给你一句"定时日常（04:40）：按 skill maapilot
    - `关卡`、`其他` 类目标按笔记里的分解做（`maapilot-battle`）；`活动` 目标见 `maapilot-events`「日常里怎么推进活动目标」。
 4. 刷理智：把所有目标还缺的基础材料合起来，`maapilot calc stages 固源岩=20 聚酸酯=8 …`，按 `plan` 刷（`maapilot maa fight <关卡> --times N`，只刷 `open_today` 的关）。
    **分批**：前台跑时一条命令最长 10 分钟，一批只打大约 8 分钟的量（一场 1.5–3 分钟，芯片本、长关更久：第一批先打 3 次，再按 `maa fight` 返回的 `duration_s` 算下一批几次），一批一批接着打；放后台跑的可以一次多打些。
-   多个目标抢同一种材料时，按目标顺序先满足前面的。目标都在等（训练室在练、材料在路上）、没东西可刷时，刷 `config.yaml` 的 `daily.default_stage`。
+   **打到理智不够一次才停**：每批打完看 `maa fight` 返回的 `sanity.current`（是 `null` 就 `maapilot state sanity`），还够这一关再打一次就接着打下一批；
+   打完一批不等于刷完了，不要这时就去领奖励。
+   多个目标抢同一种材料时，按目标顺序先满足前面的。目标都在等（训练室在练、材料在路上）、没东西可刷，或者目标要的材料刷够了理智还有剩：
+   接着刷 `config.yaml` 的 `daily.default_stage`，直到理智不够打一次。
    `maa fight` 失败 `not_open` 就换建议里的下一关；打不了代理（没三星通关过）的关换一关，或按 `maapilot-battle` 处理。
 5. 刷到材料够了就回到第 3 步做养成。
 6. 每个目标做完一段就记一笔：`maapilot goals update <标题> --note "<做了什么、还差什么>"`。完成了（用 `calc need` 或屏幕核对确实达到）：`maapilot goals remove <标题> --status 完成 --reason "<核对依据>"`。
