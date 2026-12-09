@@ -14,6 +14,7 @@ import time
 
 from maapilot.crew.core import Game
 from maapilot.knowledge import gamedata
+from maapilot.crew import oplist
 from maapilot.crew.oplist import open_operator
 
 PROFESSION_CN = {"PIONEER": "先锋", "WARRIOR": "近卫", "TANK": "重装", "SNIPER": "狙击",
@@ -140,7 +141,7 @@ def goto_operator_list(g: Game) -> None:
 
 
 def on_operator_page(g: Game) -> bool:
-    return g.find("精英化", (900, 230, 200, 60)) is not None
+    return oplist.on_operator_page(g)
 
 
 def level_to_max(g: Game) -> None:
@@ -375,11 +376,7 @@ def _open_operator_page(g: Game, name: str) -> dict:
     """From any screen: 干员 list -> `name`'s operator page. Returns the operator's gamedata entry."""
     info = gamedata.operators()[name]
     goto_operator_list(g)
-    open_operator(g, name, PROFESSION_CN[info["profession"]])
-    for _ in range(3):                  # close the first-time "角色档案" tutorial if it shows
-        if on_operator_page(g):
-            break
-        g.tap(156, 109, delay=1.5)
+    open_operator(g, name, PROFESSION_CN[info["profession"]])   # 等到干员页、核对过名字才返回（"角色档案"教程也关了）
     return info
 
 

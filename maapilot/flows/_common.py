@@ -103,12 +103,15 @@ def run_shortcut(command: str, args: dict, shot_name: str, body, *, needs_game: 
                         shot = None
                 data = {"stage": pr.stage, "shot": rel(shot), "done": pr.done or None}
                 for k in ("reached", "made", "pending", "switched", "restored", "original", "original_count",
-                          "balance"):
+                          "balance", "opened", "selected"):
                     if getattr(e, k, None) is not None:
                         data[k] = getattr(e, k)
-                raise CliError("shortcut_failed", f"{type(e).__name__}: {e}" if not str(e) else str(e),
-                               hint="快捷操作没做完：先 screen shot 看看停在哪，再在界面上接着做",
-                               exit=FAILED, data=data) from e
+                code = getattr(e, "error_code", None) or "shortcut_failed"
+                hint = {"wrong_operator": "打开的不是这位干员，已经退回干员列表、什么都没点：看 shot，在界面上自己找到这位干员再做",
+                        "wrong_formula": "选中的不是这个配方，还没点开始加工、什么都没花：看 shot，在界面上自己选对配方再做",
+                        }.get(code, "快捷操作没做完：先 screen shot 看看停在哪，再在界面上接着做")
+                raise CliError(code, f"{type(e).__name__}: {e}" if not str(e) else str(e),
+                               hint=hint, exit=FAILED, data=data) from e
     except CliError as e:
         code = e.exit
         err = {"error": e.code, "message": e.message, "stage": (e.data or {}).get("stage") if isinstance(e.data, dict) else None,

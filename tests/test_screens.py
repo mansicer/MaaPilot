@@ -18,6 +18,7 @@ from tests import resources
 SCREENS = Path(__file__).parent / "fixtures" / "screens"
 OCR_GEN = resources.ocr_gen()
 needs_recipes = resources.needs_data("recipes")
+needs_chars = resources.needs_data("character_table")
 
 pytestmark = resources.needs(OCR_GEN is not None, "OCR 模型")
 
@@ -225,6 +226,38 @@ def test_oplist_first_card_level(game):
     """第一张卡的等级"90"读成"9o"（小写 o），以前只认大写 O，排序方向就判断不了。"""
     from maapilot.crew import oplist
     assert oplist._first_card_level(show(game, "oplist_first_level_90")) == 90
+
+
+# 12-09 真机：名字在卡片右下角靠右对齐，以前点名字中心（离卡片右边只有十几像素），认字时列表还在往左滑，
+# 就点到了右边那张卡（流星 → 白金；用户 0.4.0 上左乐 → 羽毛笔）。现在点卡片中间，左右都留足余量。
+@pytest.mark.parametrize("fixture, name, card", [
+    ("oplist_左乐", "左乐", (668, 800)),                 # 右边紧挨着羽毛笔（828 起）
+    ("oplist_流星_drifted", "流星", (1050, 1185)),       # 右边是白金（1210 起）
+])
+@needs_chars
+def test_oplist_taps_card_middle(game, fixture, name, card):
+    from maapilot.crew import oplist
+    g = show(game, fixture)
+    hit = next(h for h in oplist._names_on_screen(g) if oplist.is_name(h.text, name))
+    x, _ = oplist.card_tap(hit)
+    assert card[0] + 40 <= x <= card[1] - 40
+
+
+# 干员页左下角：中文大字常读错一个字（真言 → 真高、泡泡 → 泡祂、清流 → 滑流），英文代号原样读也常错一个字母
+# （Bfbble、Patinum），二值化后多读几遍、中英文都认。12-09 真机：点开的是白金而不是流星，要认得出来。
+@pytest.mark.parametrize("name", ["左乐", "真言", "泡泡", "明椒", "白金", "红云", "清流", "斩业星熊"])
+@needs_chars
+def test_operator_page_name(game, name):
+    from maapilot.crew import oplist
+    assert oplist.page_operator(show(game, f"opage_{name}")) == name
+
+
+# 加工站选中配方后正中写成品名：点开始加工之前核对选中的是不是要合的（以前不核对，点偏了会合成别的材料）
+@pytest.mark.parametrize("name", ["异铁块", "酮阵列", "聚合剂"])
+@needs_recipes
+def test_selected_formula(game, name):
+    from maapilot.crew import craft
+    assert craft.selected_formula(show(game, f"craft_product_{name}")) == name
 
 
 # ---- 训练室 ---------------------------------------------------------------------
