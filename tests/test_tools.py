@@ -88,6 +88,27 @@ def test_parse_summary_and_timeline(tmp_path):
     assert p["offline_seen"] is False
 
 
+def test_series_fights_are_counted_per_fight(tmp_path):
+    """连战：一次进关打几场写在 "Mission started (N times, …)" 里，场次和用掉的理智按场算，不按进关次数算。"""
+    from types import SimpleNamespace
+
+    from maapilot.crew import maa
+    from maapilot.tools import maa_cmd
+    log = tmp_path / "x.log"
+    log.write_text("[2026-12-09 05:20:43 INFO ] Current sanity: 150/205\n"
+                   "[2026-12-09 05:20:45 INFO ] Mission started (6 times, use 36 sanity)\n"
+                   "[2026-12-09 05:23:45 INFO ] Drops: 固源岩 × 7, 龙门币 × 432\n"
+                   "[2026-12-09 05:23:48 INFO ] Current sanity: 114/205\n"
+                   "[2026-12-09 05:23:50 INFO ] Mission started (1 times, use 6 sanity)\n"
+                   "[2026-12-09 05:25:10 INFO ] Drops: 固源岩 × 1, 龙门币 × 72\n"
+                   "[2026-12-09 05:25:15 INFO ] Current sanity: 108/205\n", encoding="utf-8")
+    p = maa.timeline(log)
+    assert p["fights"] == 7 and p["drops"] == {"固源岩": 8, "龙门币": 504}
+    run = SimpleNamespace(parsed=p, ok=True, duration_s=270, offline=False, log=log)
+    d = maa_cmd.result("fight", run, {"code": "1-7", "ap_cost": 6})
+    assert d["times_done"] == 7 and d["sanity_used"] == 42 and d["sanity"] == {"current": 108, "max": 205}
+
+
 def test_proxy_failure_is_not_a_drop(tmp_path):
     """代理失败：游戏退回理智，MAA 记成掉落"理智 × 21"。不算掉落、不算用掉的理智，单独报出来。"""
     from types import SimpleNamespace
@@ -137,8 +158,13 @@ def test_fight_params_default_zero(cfg):
     t, p, _ = maa_cmd.build_params("fight", {"stage": "ZZ-9", "times": 3}, config.load())
     assert t == "Fight" and p["stone"] == 0 and p["medicine"] == 0 and p["times"] == 3
     assert p["client_type"] == "Official" and p["server"] == "CN"
+    assert p["series"] == 0                                    # 连战倍率默认自动
     t, p, _ = maa_cmd.build_params("annihilation", {"medicine": 1}, config.load())
     assert p["stage"] == "Annihilation" and p["times"] == 1 and p["medicine"] == 1 and p["stone"] == 0
+    assert "series" not in p                                   # 剿灭不连战
+    c = config.load()
+    c.setdefault("daily", {})["params"] = {"fight": {"series": 1}}
+    assert maa_cmd.build_params("fight", {"stage": "ZZ-9"}, c)[1]["series"] == 1      # 设置里可以关掉
 
 
 def test_copilot_argv_flags(tmp_path):

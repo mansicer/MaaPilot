@@ -42,6 +42,7 @@ daily:
   # params:
   #   recruit: { times: 4, refresh: true }
   #   mall: { buy_first: ["招聘许可"], blacklist: ["家具零件"] }
+  #   fight: { series: 1 }      # 刷图默认自动连战（一次进关打多场）；写 1 改回一场一场打
   params: {}
   # 一个 MAA 日常项最长跑多久（分钟）
   task_timeout_min: 90

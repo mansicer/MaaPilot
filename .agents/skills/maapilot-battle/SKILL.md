@@ -24,7 +24,7 @@ description: 明日方舟打关卡 via MaaPilot —— 刷已三星的关（maa 
 
 ## 刷已通关的关
 
-`maapilot maa fight <关卡> --times N`（不写 `--times` 就打到理智用完）。结果里有 `times_done`、`sanity_used`、`drops`。
+`maapilot maa fight <关卡> --times N`（N 是打几场；不写 `--times` 就打到理智用完）。默认自动连战：一次进关打多场，倍率 MAA 自己选，不要自己指定倍率。结果里有 `times_done`、`sanity_used`、`drops`。
 - `not_open`：今天不开（芯片本、资源本按星期开），换一关或改天。
 - `maa_unsupported_stage`（活动关，原因在 `error.message`）：只是 MAA 不会自动走到这关，不代表这关没三星过。
   先挑 MAA 支持的关刷；非这关不可，就手动进关卡页、勾代理、点连战（截图一步一步看）。

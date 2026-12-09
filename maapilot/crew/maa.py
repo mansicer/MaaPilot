@@ -35,7 +35,7 @@ TASK_RE = re.compile(r"^\[(?P<name>[^\]]+)\] (?:(?P<start>\d\d:\d\d:\d\d) - )?(?
                      r"\((?P<dur>[^)]*)\) )?(?P<status>Completed|Error|Unfinished|Unstarted)$")
 FIGHT_RE = re.compile(r"^Fight (?P<stage>\S+) (?P<n>\d+) times")
 SANITY_RE = re.compile(r"Current sanity: (\d+)/(\d+)")
-MISSION_RE = re.compile(r"Mission started")
+MISSION_RE = re.compile(r"Mission started(?: \((\d+) times)?")     # 连战时一次进关打几场写在括号里
 DROPS_RE = re.compile(r"\] Drops: (.*)")
 DROP_PART_RE = re.compile(r"\s*(.+?) × (\d+)")
 MEDICINE_RE = re.compile(r"\] Use (\d+) (?:expiring )?medicine\b")
@@ -383,7 +383,7 @@ def parse_summary(lines: list[str]) -> list[dict]:
 
 
 def timeline(path: Path) -> dict:
-    """日志里的理智（首、末）、开始行动次数、掉落合计（{中文名: 数量}）、用掉的理智液、有没有掉线、代理失败几次。
+    """日志里的理智（首、末）、打了几场（连战一次进关算几场）、掉落合计（{中文名: 数量}）、用掉的理智液、有没有掉线、代理失败几次。
     代理失败（代理指挥没打赢）时游戏把理智全退回，MAA 把这一场记成掉落"理智 × N"：不算掉落，记进 proxy_failed / proxy_refund。"""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -396,8 +396,8 @@ def timeline(path: Path) -> dict:
             sanity.append([int(m.group(1)), int(m.group(2))])
         if m := MEDICINE_RE.search(ln):
             medicine += int(m.group(1))
-        if MISSION_RE.search(ln):
-            fights += 1
+        if m := MISSION_RE.search(ln):
+            fights += int(m.group(1)) if m.group(1) else 1    # 没有括号（旧格式、不支持连战的关）算 1 场
         if m := DROPS_RE.search(ln):
             parts = [mm for part in m.group(1).split(",") if (mm := DROP_PART_RE.match(part))]
             if parts and all(mm.group(1).strip() == "理智" for mm in parts):
