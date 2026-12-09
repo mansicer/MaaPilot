@@ -261,12 +261,15 @@ v0.1 的 `schedule`、`unseen_problems`、`session` 去掉了（不再自己定�
 | `infrast` | | Infrast（基建换班、收菜；无人机加速贸易站） |
 | `mall` | | Mall（信用商店、访问好友；优先买招聘许可，不买家具零件） |
 | `award` | | Award（任务奖励、邮件、免费单抽） |
-| `fight <关卡>` | `[--times N] [--medicine N] [--expiring-medicine [天]]` | Fight（刷关；`--times` 默认打到理智用完；`--medicine` 默认 0；`--expiring-medicine` 只用 N 天内过期的，不写天数为 2） |
+| `fight <关卡>` | `[--times N] [--medicine N] [--expiring-medicine [天]]` | Fight（刷关；`--times` 是打几场，默认打到理智用完；连战倍率默认自动，见下；`--medicine` 默认 0；`--expiring-medicine` 只用 N 天内过期的，不写天数为 2） |
 | `annihilation` | `[--stage <剿灭关>] [--times N] [--medicine N]` | Fight（剿灭；默认当期剿灭、打 1 次；`--stage` 也可写 龙门外环 / 龙门市区 / 切尔诺伯格） |
 | `copilot <作业>` | `[--formation] [--formation-index 1-4] [--add-trust] [--ignore-requirements] [--support 0-3] [--support-name <干员>] [--raid normal\|raid\|both] [--loop-times N]` | `maa copilot`（作业：`prts://<id>`（旧写法 `maa://<id>`、纯数字也认；作业集 `prts://s<id>` 还不支持）或本地 JSON，如 `copilot strip` 存的。作业站的作业先取下来存成 `private/cache/copilot/<id>.json` 再把文件交给 maa-cli：0.7.6 起它的作业码改成 `prts://`、`maa://` 会报弃用，0.7.5 只认 `maa://`，给文件哪个版本都一样，`data.copilot.file` 是这个文件；`--formation` 自动编队，`--formation-index` 用第几个编队，`--add-trust` 空位按信赖从低到高补人；`--ignore-requirements` 不管作业写的练度要求照样开打；`--support` 助战：0 不用（默认）、1 只缺一人时借、2 缺一人时借否则借 `--support-name`、3 缺一人时借否则随便借；`--raid raid` 突袭：只给一份作业时 maa-cli 丢掉突袭设置、按屏幕上的模式打，所以开打前截一张图核对关卡详情页是突袭模式（只看、不点），核对结果写进 `data.copilot.raid_check: {mode, shot}`，不是突袭就不开打（`not_raid_mode`，见下）；`--raid both` 单份作业做不到，退出码 2（`bad_arguments`），分两次跑；不用理智液。用了哪些写进 `data.copilot`） |
 | `closedown` | | CloseDown（关游戏） |
 
 `config.yaml` 的 `daily.params.<任务>` 会先合进默认参数，`--params` 最后合。理智液（`--medicine N`）：用户第一次同意后按记忆办。
+`fight` 的连战倍率（MAA 的 `series`）默认 `0`：MAA 每次进关自动选倍率，一次打尽量多场（最多 10 场），剩下的场数或理智不够时自己降，不支持连战的关按一场打。
+`--times N` 始终是 N 场，不是进关 N 次；`times_done`、`sanity_used` 也按场算。不想连战在 `daily.params.fight` 里写 `series: 1`。
+不要写 2–10 的固定倍率：剩下的场数不够一轮时 MAA 直接停（`series: 6` 配 `--times 10` 只打 6 场）。`annihilation` 不连战。
 认得出的资源本 / 芯片本今天不开时不跑 MAA，直接退出码 1（`not_open`，`data.open_weekdays`）。
 活动关按 MAA 的活动列表判断（见「data」的活动关）：MAA 导航不了的（列表里还没有这期活动、这期只支持别的几关、活动没开始或已结束）不跑 MAA，
 退出码 1（`maa_unsupported_stage`，`data: {stage, stage_id, reason}`；hint：列表里还没有这期的，MAA 一般活动开始后一两天更新；只支持别的几关的，不代表这关没三星过，换 MAA 支持的关，或手动进关卡页看“代理指挥”能不能勾）。数据表里认不出的编号原样交给 MAA。

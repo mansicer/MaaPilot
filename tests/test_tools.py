@@ -158,8 +158,13 @@ def test_fight_params_default_zero(cfg):
     t, p, _ = maa_cmd.build_params("fight", {"stage": "ZZ-9", "times": 3}, config.load())
     assert t == "Fight" and p["stone"] == 0 and p["medicine"] == 0 and p["times"] == 3
     assert p["client_type"] == "Official" and p["server"] == "CN"
+    assert p["series"] == 0                                    # 连战倍率默认自动
     t, p, _ = maa_cmd.build_params("annihilation", {"medicine": 1}, config.load())
     assert p["stage"] == "Annihilation" and p["times"] == 1 and p["medicine"] == 1 and p["stone"] == 0
+    assert "series" not in p                                   # 剿灭不连战
+    c = config.load()
+    c.setdefault("daily", {})["params"] = {"fight": {"series": 1}}
+    assert maa_cmd.build_params("fight", {"stage": "ZZ-9"}, c)[1]["series"] == 1      # 设置里可以关掉
 
 
 def test_copilot_argv_flags(tmp_path):

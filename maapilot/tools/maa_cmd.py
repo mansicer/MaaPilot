@@ -41,7 +41,7 @@ DEFAULTS = {
                 "dorm_trust_enabled": True},
     "mall": {"shopping": True, "visit_friends": True, "buy_first": ["招聘许可"], "blacklist": ["家具零件"]},
     "award": {"award": True, "mail": True, "recruit": True},
-    "fight": {},
+    "fight": {"series": 0},      # 连战倍率自动：一次进关打尽量多场（最多 10），理智不够就降；--times 仍按场数算
     "annihilation": {},
     "closedown": {},
 }
