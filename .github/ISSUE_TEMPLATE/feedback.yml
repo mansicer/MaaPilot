@@ -1,0 +1,49 @@
+# 发过反馈以后另开的公开 issue。一般由用户的 agent 用 `maapilot feedback issue` 预先填好，用户自己打开、提交。
+# 各栏的 id 和 maapilot/tools/feedback.py 的 ISSUE_FIELDS 一一对应（tests/test_feedback.py 核对），改一边要改另一边。
+name: 反馈后的公开 issue / Follow-up to a sent feedback
+description: 已经用 MaaPilot 发过反馈、想再公开记一笔时用 / For a feedback already sent from MaaPilot
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里是公开的，谁都看得到：别贴截图、日志、会话记录，也别写游戏昵称、UID、账号里的数。
+        完整的记录在反馈服务器上，开发者凭反馈编号就能查到。
+        This page is public. Do not paste screenshots, logs or transcripts. Developers look up the full record by the feedback id.
+  - type: input
+    id: feedback-id
+    attributes:
+      label: 反馈编号
+      description: fb- 开头的那一串（`maapilot feedback list` 里看得到）
+      placeholder: fb-20261120-231317-634e
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题和期望
+      description: 遇到了什么、本来期望怎样
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 经过和复现步骤
+  - type: textarea
+    id: errors
+    attributes:
+      label: 错误代码和报错
+      description: 错误代码和简短的报错原话
+  - type: input
+    id: area
+    attributes:
+      label: 问题出在哪
+      description: MaaPilot / agent / MAA / 游戏 / 不确定
+  - type: textarea
+    id: environment
+    attributes:
+      label: 版本和环境
+      description: MaaPilot、maa-cli、MaaCore 版本，系统，harness 和模型
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明

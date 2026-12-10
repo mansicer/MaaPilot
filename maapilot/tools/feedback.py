@@ -12,6 +12,10 @@
 草稿在 `private/feedback/<编号>/`：`bundle/` 里是要上传的全部内容（上传的就是这个文件夹打的包，一个字节不多），
 `state.json` 是本机的记录（状态、指定隐去的字样），不上传。
 `send` 要带上给用户看过的那一版的 `digest`：草稿之后被改过就对不上，拒绝发送。日常在跑或没收尾时不发（用户多半不在）。
+
+发出去以后（`issue`）：用户愿意的话，agent 另写一份公开 issue 的标题和正文，程序再脱敏一遍、拼成 GitHub 新建 issue 的地址，
+用户自己打开、用自己的账号提交（程序不开浏览器、不连 GitHub）。会话记录只在反馈服务器上，不进 issue。
+`export` 把要上传的包另存成 zip（发不出去时用户自己转交）。
 """
 from __future__ import annotations
 
@@ -25,6 +29,7 @@ import re
 import secrets
 import shutil
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -644,6 +649,107 @@ def cmd_send(args) -> dict:
     return {"sent": True, "id": st["id"], "server_id": st["server_id"], "sent_at": st["sent_at"], "bytes": len(bundle)}
 
 
+# --- 发出去以后：公开 issue、导出 -------------------------------------------------------------
+
+ISSUE_URL = "https://github.com/mansicer/MaaPilot/issues/new"
+ISSUE_TEMPLATE = "feedback.yml"           # .github/ISSUE_TEMPLATE/feedback.yml（issue 表单）
+# 地址最长多少字节。浏览器能打开很长的地址，卡住的是 GitHub 那头：它的前端对请求行有长度上限（一般说是 8 KB 左右，
+# 超过就回 414 或者整页打不开），表单里的字也就带不过去。留出约 1 KB 余量（请求行里还有 "GET "、" HTTP/1.1"，
+# 浏览器、代理也可能再加东西），取 7000。中文编码后一个字 9 字节，正文大约能放七百来个字；放不下就让 agent 改写成摘要。
+MAX_ISSUE_URL = 7000
+MAX_TITLE = 200                           # GitHub 的标题最多 256 个字，留点余量
+# issue 表单的各栏：(表单里的 id, 正文里的小标题)。agent 写的正文按"### 小标题"分段，每段填进对应的一栏。
+# 反馈编号一栏由程序按 <编号> 填（正文里写了也要和它一样）。和 .github/ISSUE_TEMPLATE/feedback.yml 一一对应（测试核对）。
+ISSUE_ID_FIELD = ("feedback-id", "反馈编号")
+ISSUE_FIELDS = (("problem", "问题和期望"), ("steps", "经过和复现步骤"), ("errors", "错误代码和报错"),
+                ("area", "问题出在哪"), ("environment", "版本和环境"), ("notes", "补充说明"))
+_HEADING = re.compile(r"^#{2,3}[ \t]+(.+?)[ \t]*#*[ \t]*$")
+
+
+def _issue_sections(body: str, fid: str) -> dict[str, str]:
+    """把 agent 写的正文按"### 小标题"拆成 {表单的 id: 文字}。小标题不认识、第一个小标题前有字、缺"问题和期望" → bad_body。"""
+    by_label = {label: key for key, label in ISSUE_FIELDS}
+    labels = " / ".join(label for _, label in ISSUE_FIELDS)
+    hint = f"正文用 \"### 小标题\" 分段，小标题只能是：{labels}（\"问题和期望\"必须有）"
+    out: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in body.splitlines():
+        m = _HEADING.match(line)
+        if m:
+            name = m.group(1).strip()
+            if name == ISSUE_ID_FIELD[1]:
+                current = ISSUE_ID_FIELD[0]
+            elif name in by_label:
+                current = by_label[name]
+            else:
+                raise CliError("bad_body", f"正文里有不认识的小标题：{name}", exit=BAD_REQUEST, hint=hint)
+            if current in out:
+                raise CliError("bad_body", f"正文里\"{name}\"写了两次", exit=BAD_REQUEST, hint=hint)
+            out[current] = []
+            continue
+        if current is None:
+            if line.strip():
+                raise CliError("bad_body", "正文第一个小标题前面有字", exit=BAD_REQUEST, hint=hint)
+            continue
+        out[current].append(line)
+    fields = {k: "\n".join(v).strip() for k, v in out.items()}
+    written_id = fields.pop(ISSUE_ID_FIELD[0], "")
+    if written_id and written_id != fid:
+        raise CliError("bad_body", f"正文里的反馈编号（{written_id}）和这份反馈（{fid}）对不上", exit=BAD_REQUEST,
+                       hint="反馈编号一栏程序会自己填，正文里可以不写")
+    if not fields.get("problem"):
+        raise CliError("bad_body", "正文里没有\"问题和期望\"", exit=BAD_REQUEST, hint=hint)
+    return {k: v for k, v in fields.items() if v}
+
+
+def issue_url(title: str, fields: dict[str, str]) -> str:
+    """GitHub 新建 issue 的地址：用 feedback.yml 表单，标题和各栏按表单的 id 预先填好（百分号编码，空格是 %20）。"""
+    query = [("template", ISSUE_TEMPLATE), ("title", title)] + list(fields.items())
+    return ISSUE_URL + "?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote, safe="")
+
+
+def cmd_issue(args) -> dict:
+    """发出去以后，给用户另开一个公开 issue 用：脱敏、拼地址。不开浏览器、不连 GitHub，用户自己打开、提交。"""
+    d = draft_dir(args.id)
+    st = _state(d)
+    if st.get("status") != "sent":
+        raise CliError("not_sent", "这份反馈还没发出去：公开 issue 要在反馈发出去以后再开", exit=BAD_REQUEST,
+                       hint=f"先 maapilot feedback send {args.id}（用户看过、同意后）")
+    title = " ".join(_read_text(args.title_file, "issue 标题", MAX_TEXT).split())
+    if len(title) > MAX_TITLE:
+        raise CliError("too_long", f"issue 标题有 {len(title)} 个字，最多 {MAX_TITLE}", exit=BAD_REQUEST)
+    body = _read_text(args.body_file, "issue 正文", MAX_TEXT)
+    fields = _issue_sections(body, args.id)
+    scrub = Scrubber(st.get("masks") or [])           # 用户为这份反馈指定隐去的字样，issue 里一样隐去
+    title = scrub.apply(title)
+    fields = {k: scrub.apply(v) for k, v in fields.items()}
+    filled = {ISSUE_ID_FIELD[0]: args.id, **fields}  # 编号是结构字段，不过脱敏
+    url = issue_url(title, filled)
+    fits = len(url.encode()) <= MAX_ISSUE_URL
+    labels = dict(ISSUE_FIELDS)
+    text = "\n\n".join(f"### {labels[k]}\n\n{v}" for k, v in fields.items())
+    out = {"id": args.id, "fits": fits, "url": url if fits else None, "chars": len(url), "limit": MAX_ISSUE_URL,
+           "scrubbed": scrub.counts, "not_scrubbed": scrub.skipped, "title": title, "body": text}
+    out["hint"] = ("把 title 和 body 原样给用户看（scrubbed 不为空就说程序又隐去了什么），用户同意后把 url 给用户，"
+                   "请他用浏览器打开、登录自己的 GitHub 账号后提交" if fits else
+                   "太长放不进地址：正文改写成摘要（问题和期望、错误代码、问题出在哪、版本和环境、"
+                   "补充说明里写明完整记录在反馈服务器上、开发者凭反馈编号能查到），再跑一次")
+    return out
+
+
+def cmd_export(args) -> dict:
+    """把要上传的包（已经脱敏的 bundle/）另存成 zip，草稿和发过的都行。发不出去时用户自己转交给开发者。"""
+    d = draft_dir(args.id)
+    blob = pack(d)
+    out = d / f"{args.id}.zip"                         # 在草稿的文件夹里、bundle/ 外面：不算要上传的内容，丢掉草稿时一起删
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_bytes(blob)
+    fs.atomic_replace(tmp, out)
+    st = _state(d)
+    return {"id": args.id, "status": st.get("status"), "path": common.rel(out), "bytes": len(blob),
+            "files": [p.relative_to(d / "bundle").as_posix() for p in bundle_files(d)], "digest": digest(d)}
+
+
 def register(sub) -> None:
     g = sub.add_parser("feedback", help="用户反馈：起草、给用户看过、用户同意后上传")
     gs = g.add_subparsers(dest="sub", metavar="<子命令>")
@@ -692,3 +798,13 @@ def register(sub) -> None:
     p = gs.add_parser("discard", help="丢掉一份没发的草稿")
     p.add_argument("id")
     p.set_defaults(func=cmd_discard, command="feedback discard")
+
+    p = gs.add_parser("issue", help="发出去以后：脱敏 agent 写的标题和正文，拼成 GitHub 新建 issue 的地址（不开浏览器、不连 GitHub）")
+    p.add_argument("id")
+    p.add_argument("--title-file", required=True, help="issue 标题（UTF-8 文本文件，一行）")
+    p.add_argument("--body-file", required=True, help="issue 正文（UTF-8 文本文件，按 \"### 小标题\" 分段）")
+    p.set_defaults(func=cmd_issue, command="feedback issue")
+
+    p = gs.add_parser("export", help="把要上传的包另存成 zip（草稿和发过的都行）")
+    p.add_argument("id")
+    p.set_defaults(func=cmd_export, command="feedback export")
