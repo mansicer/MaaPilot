@@ -419,7 +419,9 @@ def test_old_drafts_are_refused_before_the_server_would(capsys, session, monkeyp
     monkeypatch.setattr(feedback, "http_post", lambda *a, **k: pytest.fail("不该发"))
     d = draft(capsys, session)
     real = feedback.common.now
-    monkeypatch.setattr(feedback.common, "now", lambda: real() + timedelta(hours=49))
+    monkeypatch.setattr(feedback.common, "now", lambda: real() + timedelta(days=27))     # 定时日常里起草、用户隔几天回来：还能发
+    assert run(capsys, "feedback", "show", d["id"])[1]["data"]["expired"] is False
+    monkeypatch.setattr(feedback.common, "now", lambda: real() + timedelta(days=29))
     rc, env = run(capsys, "feedback", "show", d["id"])
     assert env["data"]["expired"] is True
     rc, env = run(capsys, "feedback", "send", d["id"], "--digest", d["digest"])
@@ -446,3 +448,92 @@ def test_redact_conflicting_options_and_summary_flags(capsys, session, tmp_path,
     assert rc == 2 and env["error"]["code"] == "bad_arguments"
     monkeypatch.setenv(feedback.URL_ENV, "https://elsewhere.example/feedback")
     assert run(capsys, "feedback", "show", d["id"])[1]["data"]["url_is_default"] is False
+
+
+# --- 类别、问题出在哪、定时日常里起草、关掉反馈 ----------------------------------------------------
+
+def _manifest(srv):
+    _, body, headers = srv.calls[-1]
+    boundary = headers["Content-Type"].split("boundary=")[1].encode()
+    return json.loads(body.split(b"--" + boundary)[1].split(b"\r\n\r\n", 1)[1].rstrip(b"\r\n"))
+
+
+def test_good_category_and_area_go_into_the_bundle_and_manifest(capsys, session, monkeypatch):
+    assert feedback.CATEGORIES == ("bug", "experience", "idea", "good", "other")
+    srv = Server()
+    monkeypatch.setattr(feedback, "http_post", srv)
+    code, env = run(capsys, "feedback", "draft", "--text", "公招选得很好", "--session-file", str(session),
+                    "--harness", "h", "--model", "m", "--category", "good", "--area", "agent")
+    assert code == 0, env
+    d = env["data"]
+    assert d["category"] == "good" and d["area"] == "agent"
+    info = json.loads((bundle(d["id"]) / "feedback.json").read_text(encoding="utf-8"))
+    assert info["category"] == "good" and info["area"] == "agent"
+    rc, env = run(capsys, "feedback", "redact", d["id"], "--area", "maapilot")        # 用户说问题在 MaaPilot
+    assert rc == 0 and env["data"]["area"] == "maapilot" and env["data"]["digest"] != d["digest"]
+    rc, env = run(capsys, "feedback", "send", d["id"], "--digest", env["data"]["digest"])
+    assert rc == 0
+    m = _manifest(srv)
+    assert m["category"] == "good" and m["area"] == "maapilot" and m["schema"] == 1
+    assert srv.calls[-1][2]["X-MaaPilot-Feedback"] == "1"
+
+
+def test_area_is_optional_and_checked(capsys, session, monkeypatch):
+    srv = Server()
+    monkeypatch.setattr(feedback, "http_post", srv)
+    d = draft(capsys, session)
+    assert d["area"] is None
+    assert json.loads((bundle(d["id"]) / "feedback.json").read_text(encoding="utf-8"))["area"] is None
+    rc, env = run(capsys, "feedback", "send", d["id"], "--digest", d["digest"])
+    assert rc == 0 and "area" not in _manifest(srv)                                   # 没写就不带：旧的服务器照样收
+    for cmd in (["draft", "--text", "x", "--session-file", str(session), "--harness", "h", "--model", "m", "--area", "emulator"],
+                ["redact", draft(capsys, session)["id"], "--area", "MaaPilot"]):
+        rc, env = run(capsys, "feedback", *cmd)
+        assert rc == 2 and env["error"]["code"] == "bad_arguments"
+    rc, env = run(capsys, "feedback", "draft", "--text", "x", "--session-file", str(session), "--harness", "h", "--model", "m",
+                  "--category", "praise")
+    assert rc == 2 and env["error"]["code"] == "bad_arguments"
+
+
+def test_draft_works_while_a_daily_is_open_but_send_waits(capsys, session, monkeypatch):
+    """定时日常里遇到认不出的错：可以先起草，发要等日常收尾、用户看过。"""
+    from maapilot.flows import daily
+    monkeypatch.setattr(feedback, "http_post", lambda *a, **k: pytest.fail("日常没收尾时不该发"))
+    monkeypatch.setattr(daily, "running", lambda: None)
+    monkeypatch.setattr(daily, "open_daily", lambda: {"run_id": "2026-12-11-0440", "trigger": "schedule"})
+    d = draft(capsys, session, "--area", "unsure")
+    assert d["status"] == "draft"
+    rc, env = run(capsys, "feedback", "send", d["id"], "--digest", d["digest"])
+    assert rc == 3 and env["error"]["code"] == "needs_user"
+    monkeypatch.setattr(daily, "running", lambda: {"run_id": "2026-12-11-0440"})
+    rc, env = run(capsys, "feedback", "send", d["id"], "--digest", d["digest"])
+    assert rc == 3 and env["error"]["code"] == "needs_user"
+
+
+def test_feedback_can_be_switched_off_in_config(capsys, session, monkeypatch):
+    monkeypatch.setattr(feedback, "http_post", lambda *a, **k: pytest.fail("关掉了不该发"))
+    d = draft(capsys, session)                                          # 没有配置文件：默认开着
+    paths.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    paths.CONFIG.write_text("feedback:\n  enabled: false\n", encoding="utf-8")
+    rc, env = run(capsys, "feedback", "draft", "--text", "x", "--session-file", str(session), "--harness", "h", "--model", "m")
+    assert rc == 3 and env["error"]["code"] == "feedback_disabled"
+    rc, env = run(capsys, "feedback", "send", d["id"], "--digest", d["digest"])
+    assert rc == 3 and env["error"]["code"] == "feedback_disabled"
+    assert len(list((paths.PRIVATE / "feedback").glob("fb-*"))) == 1          # 没多出草稿
+    assert run(capsys, "feedback", "discard", d["id"])[0] == 0                # 已有的草稿还能丢
+    paths.CONFIG.write_text("feedback:\n  enabled: true\n", encoding="utf-8")
+    draft(capsys, session)
+
+
+def test_feedback_config_key_is_validated(tmp_path):
+    from maapilot import cliutil, config
+    p = tmp_path / "c.yaml"
+    for ok in ("feedback:\n  enabled: false\n", "feedback: {enabled: true}\n", "server: Official\n"):
+        p.write_text(ok, encoding="utf-8")
+        config.load(p)
+    assert config.DEFAULTS["feedback"] == {"enabled": True}
+    for bad in ("feedback: false\n", "feedback:\n  enabled: \"no way\"\n", "feedback:\n  enable: false\n"):
+        p.write_text(bad, encoding="utf-8")
+        with pytest.raises(cliutil.CliError) as e:
+            config.load(p)
+        assert e.value.code == "invalid_config"
