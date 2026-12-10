@@ -52,7 +52,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(oplist, "_names_on_screen", lambda g, img=None: [hit()] if g.screen == "list" else [])
     monkeypatch.setattr(oplist, "is_name", lambda text, name: text == name)
     monkeypatch.setattr(oplist, "on_operator_page", lambda g, img=None: g.screen == "page")
-    monkeypatch.setattr(oplist, "page_operator", lambda g, img=None: g.who)
+    monkeypatch.setattr(oplist, "page_is", lambda g, name, img=None: g.who)
     monkeypatch.setattr(oplist, "_list_visible", lambda g, img: g.screen == "list")
 
     def dismiss(g, img=None, known=()):
@@ -67,6 +67,14 @@ def fake(monkeypatch):
 def test_card_tap_is_card_middle():
     # 名字框右边 1241 → 点 1175（流星这张卡 1110–1245 的中间），不是名字中心 1221（离右边只有 20 像素）
     assert oplist.card_tap(hit()) == (1175, 533)
+
+
+def test_card_tap_clipped_card_stays_on_screen():
+    """PR 59 审阅：卡片被屏幕左边切掉一半、名字还露着时，卡片中间在屏幕外（以前算出 (-26, 533)）。"""
+    x, y = oplist.card_tap(hit("左乐", (2, 671, 38, 24)))
+    assert (x, y) == (oplist.EDGE_MARGIN, 533)
+    x, _ = oplist.card_tap(hit("左乐", (60, 671, 38, 24)))
+    assert x == 32                                     # 卡片中间还在屏幕里：照常点中间
 
 
 def test_opens_and_checks_name(fake):
@@ -104,6 +112,34 @@ def test_unreadable_name_is_not_accepted(fake):
     assert g.backs == 1
 
 
+def reads(monkeypatch, seq):
+    """page_is 依次读出 seq 里的名字；返回读了几次。"""
+    calls = []
+
+    def read(g, name, img=None):
+        calls.append(1)
+        return seq[len(calls) - 1]
+    monkeypatch.setattr(oplist, "page_is", read)
+    return calls
+
+
+def test_unreadable_then_readable_rereads_once(fake, monkeypatch):
+    """页面刚出来名字还没显示全：读不出等一下再读一次，读出是本人就算打开了。"""
+    calls = reads(monkeypatch, [None, "流星"])
+    g = fake([("page", "流星")])
+    oplist._open_card(g, "流星", hit())
+    assert len(calls) == 2 and g.backs == 0
+
+
+def test_wrong_name_does_not_reread(fake, monkeypatch):
+    """读出是别人：不等、不重读，立刻退回。"""
+    calls = reads(monkeypatch, ["白金", "流星"])
+    g = fake([("page", "白金")])
+    with pytest.raises(oplist.WrongOperator):
+        oplist._open_card(g, "流星", hit())
+    assert len(calls) == 1 and g.backs == 1
+
+
 def test_tutorial_closed_only_when_recognised(fake):
     g = fake([("tutorial", "流星")])
     oplist._open_card(g, "流星", hit())
@@ -133,3 +169,36 @@ def test_settle_waits_until_still(monkeypatch):
     monkeypatch.setattr(oplist.time, "sleep", lambda s: None)
     monkeypatch.setattr(oplist, "frames_same", lambda x, y, roi=None: x == y)
     assert oplist.settle(G()) == "c" and shots == ["a", "b", "c", "c"]
+
+
+# ---- 认不出是谁时按"应该是谁"核对 ---------------------------------------------------------
+def test_near_name_accepts_one_char_off(monkeypatch):
+    monkeypatch.setattr(oplist, "_who", lambda t: None)
+    assert oplist._near_name([["占米"], ["h米"], ["ум"]], "古米")
+
+
+def test_near_name_needs_two_reads(monkeypatch):
+    monkeypatch.setattr(oplist, "_who", lambda t: None)
+    assert not oplist._near_name([["占米"], ["ум"], []], "古米")
+
+
+def test_near_name_rejected_when_a_read_names_someone_else(monkeypatch):
+    monkeypatch.setattr(oplist, "_who", lambda t: "温米" if t == "温米" else None)
+    assert not oplist._near_name([["占米"], ["h米"], ["温米"]], "古米")
+
+
+def test_near_name_needs_same_length(monkeypatch):
+    monkeypatch.setattr(oplist, "_who", lambda t: None)
+    assert not oplist._near_name([["占米x"], ["占米x"]], "古米")
+
+
+def test_near_name_every_char_seen(monkeypatch):
+    """名字的字被读散了（国度 → "国" / "度"）：每个字都出现过就算。"""
+    monkeypatch.setattr(oplist, "_who", lambda t: None)
+    assert oplist._near_name([["度"], ["国"], ["面度"]], "国度")
+    assert not oplist._near_name([["度"], ["面度"]], "国度")
+
+
+def test_skeleton_mixes_cyrillic_and_latin():
+    """乌啾 Укусик 读成 "yKCиK"：俄文、拉丁形近字母混着读，换成同一套再比只差一个字母。"""
+    assert oplist._lev(oplist._skeleton("yKCиK"), oplist._skeleton("Укусик")) == 1

@@ -252,6 +252,24 @@ def test_operator_page_name(game, name):
     assert oplist.page_operator(show(game, f"opage_{name}")) == name
 
 
+# 12-10 真机：古米、乌啾、国度的名字在白底上，几遍都读成"占米"/"h米"、英文代号是俄文字母（Гум）：认不出是谁，
+# 按"应该是古米"核对（至少两遍只差一个字）才过；读出是别人（白金）时照样认出别人。
+# 乌啾（Укусик）中文读成"呜帐"/"呱"，代号读成"yKCиK"：代号换成拉丁形近字母后只差一个；国度的字读散了（"国" / "度"）。
+@pytest.mark.parametrize("name", ["古米", "乌啾", "国度"])
+@needs_chars
+def test_operator_page_near_name(game, name):
+    from maapilot.crew import oplist
+    g = show(game, f"opage_{name}")
+    assert oplist.page_is(g, name) == name
+    assert oplist.page_is(g, "流星") != "流星"         # 要的是别人：核对不过（新模型认得出就是本人，旧的 None）
+
+
+@needs_chars
+def test_operator_page_someone_else_still_caught(game):
+    from maapilot.crew import oplist
+    assert oplist.page_is(show(game, "opage_白金"), "流星") == "白金"
+
+
 # 加工站选中配方后正中写成品名：点开始加工之前核对选中的是不是要合的（以前不核对，点偏了会合成别的材料）
 @pytest.mark.parametrize("name", ["异铁块", "酮阵列", "聚合剂"])
 @needs_recipes

@@ -70,6 +70,21 @@ class Progress:
         self.done: list = []
 
 
+def _shortcut_hint(code: str, e: BaseException) -> str:
+    """快捷操作失败时给 agent 的下一步。核对不了（名字读不出）和开错 / 选错分开说：读不出时可能其实是对的。"""
+    if code == "wrong_operator":
+        if getattr(e, "opened", None) is None:
+            return ("干员页上的名字没读出来，核对不了是不是这位，已经退回干员列表、什么都没点："
+                    "看 shot，在界面上自己找到这位干员、确认是他再做")
+        return "打开的不是这位干员，已经退回干员列表、什么都没点：看 shot，在界面上自己找到这位干员再做"
+    if code == "wrong_formula":
+        if getattr(e, "selected", None) is None:
+            return ("加工站正中的成品名没读出来，核对不了选中的是不是这个配方，还没点开始加工、什么都没花："
+                    "看 shot，在界面上确认选的是这个配方再做")
+        return "选中的不是这个配方，还没点开始加工、什么都没花：看 shot，在界面上自己选对配方再做"
+    return "快捷操作没做完：先 screen shot 看看停在哪，再在界面上接着做"
+
+
 def run_shortcut(command: str, args: dict, shot_name: str, body, *, needs_game: bool = True) -> dict:
     """拿锁 → 连模拟器（needs_game 时）→ body(g, progress) → 返回 data。
     body 抛出的非 CliError 异常 → 退出码 1 shortcut_failed，data 带 stage / shot / done（异常上的 reached、made 等也带上）。"""
@@ -107,9 +122,7 @@ def run_shortcut(command: str, args: dict, shot_name: str, body, *, needs_game: 
                     if getattr(e, k, None) is not None:
                         data[k] = getattr(e, k)
                 code = getattr(e, "error_code", None) or "shortcut_failed"
-                hint = {"wrong_operator": "打开的不是这位干员，已经退回干员列表、什么都没点：看 shot，在界面上自己找到这位干员再做",
-                        "wrong_formula": "选中的不是这个配方，还没点开始加工、什么都没花：看 shot，在界面上自己选对配方再做",
-                        }.get(code, "快捷操作没做完：先 screen shot 看看停在哪，再在界面上接着做")
+                hint = _shortcut_hint(code, e)
                 raise CliError(code, f"{type(e).__name__}: {e}" if not str(e) else str(e),
                                hint=hint, exit=FAILED, data=data) from e
     except CliError as e:

@@ -2,7 +2,7 @@
 不连设备：假的选配方、假的成品名。"""
 import pytest
 
-from maapilot.crew import craft
+from maapilot.crew import craft, oplist
 
 
 class G:
@@ -52,6 +52,22 @@ def test_unreadable_is_not_accepted(picks):
     picks["reads"] = [None, None]
     with pytest.raises(craft.WrongFormula, match="unreadable"):
         craft.select_formula(G(), "酮阵列")
+
+
+@pytest.mark.parametrize("err, says", [
+    (lambda: oplist.WrongOperator("流星", "白金"), "打开的不是这位干员"),
+    (lambda: oplist.WrongOperator("流星", None), "没读出来"),
+    (lambda: craft.WrongFormula("酮阵列", "酮凝集组"), "选中的不是这个配方"),
+    (lambda: craft.WrongFormula("酮阵列", None), "没读出来"),
+])
+def test_hint_separates_unreadable_from_wrong(err, says):
+    """PR 59 审阅：名字读不出（可能其实是对的）和开错 / 选错用不同的提示。"""
+    from maapilot.flows._common import _shortcut_hint
+    e = err()
+    hint = _shortcut_hint(e.error_code, e)
+    assert says in hint
+    if "没读出来" in says:
+        assert "打开的不是" not in hint and "选中的不是" not in hint
 
 
 def test_craft_once_never_starts_on_wrong_formula(picks, monkeypatch):

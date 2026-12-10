@@ -28,6 +28,7 @@ NAME_ROWS = [(0, 300, REF_W, 100), (0, 620, REF_W, 100)]  # OCR strips for the t
 
 # 卡片约 132 宽、卡缝约 25；名字靠卡片右边对齐（名字右边 ≈ 卡片右边）。点卡片中间、立绘的高度
 CARD_TAP_DX, CARD_TAP_DY = 66, 150
+EDGE_MARGIN = 12
 # 列表停稳：两张连拍的截图在卡片区域里几乎一样（变了的像素不到 0.2%）
 SETTLE_ROI = (0, 80, REF_W, 640)
 SETTLE_PIXEL, SETTLE_FRACTION = 40, 0.002
@@ -41,6 +42,8 @@ OPEN_TIMEOUT, LIST_GRACE, TAP_TRIES = 8.0, 4.0, 3
 # 干员页左下角：英文代号 + 中文大字。原样读一遍，再按 RGB 最小值二值化读几遍（白字），中英文都认、投票
 PAGE_NAME_ROI = (0, 440, 460, 160)        # 长名字（斩业星熊、Hoshiguma the Breacher）到 x≈410
 PAGE_NAME_READS = (None, 180, 210, 235)
+NEAR_VOTES = 2                             # 认不出是谁时，几遍读到"只和要的名字差一个字"才算是他
+REREAD_DELAY = 0.8                        # 名字读不出时等一下再读一次（读出是别人就不等，立刻退回）
 _TUTORIAL = [o for o in overlays.KNOWN if o.name == "profile_tutorial"]
 
 
@@ -85,9 +88,11 @@ def next_page(g: Game) -> None:
 
 
 def card_tap(hit: OcrHit) -> tuple[int, int]:
-    """列表上认出的名字 → 点哪：这张卡的中间（名字右边往左 CARD_TAP_DX）、立绘的高度。"""
+    """列表上认出的名字 → 点哪：这张卡的中间（名字右边往左 CARD_TAP_DX）、立绘的高度。
+    卡片被屏幕左边切掉一半时卡片中间在屏幕外：改点露出来的那部分，离屏幕左边 EDGE_MARGIN（名字露着，这张卡至少露出
+    名字那么宽，EDGE_MARGIN 在名字框右边以内）。"""
     x, y, w, h = hit.box
-    return x + w - CARD_TAP_DX, y + h // 2 - CARD_TAP_DY
+    return max(x + w - CARD_TAP_DX, EDGE_MARGIN), y + h // 2 - CARD_TAP_DY
 
 
 def frames_same(a: np.ndarray, b: np.ndarray, roi=SETTLE_ROI) -> bool:
@@ -169,21 +174,77 @@ def _who(text: str) -> str | None:
     return _unique_close(en, vocab, 2 if len(en) >= 10 else 1 if len(en) >= 5 else 0)
 
 
-def page_operator(g: Game, img=None) -> str | None:
-    """干员页左下角写的是哪位干员（中文大字 + 英文代号，读几遍投票）；读不出、几种读法说法打平 → None。"""
-    img = img if img is not None else g.screencap()
-    votes: Counter[str] = Counter()
+def _page_reads(g: Game, img) -> list[list[str]]:
+    """干员页左下角读几遍（原样一遍、二值化几遍），每遍读到的几段字。"""
+    reads = []
     for threshold in PAGE_NAME_READS:
         if threshold is None:
             hits = g.ocr(PAGE_NAME_ROI, img)
         else:
             clean, roi = reading.binarize(img, PAGE_NAME_ROI, threshold=threshold, channel="min")
             hits = g.ocr(roi, clean)
-        votes.update({w for w in (_who(h.text) for h in hits) if w})
+        reads.append([h.text for h in hits])
+    return reads
+
+
+def _vote(reads: list[list[str]]) -> str | None:
+    votes: Counter[str] = Counter()
+    for texts in reads:
+        votes.update({w for w in (_who(t) for t in texts) if w})
     top = votes.most_common(2)
     if not top or (len(top) > 1 and top[0][1] == top[1][1]):
         return None
     return top[0][0]
+
+
+def page_operator(g: Game, img=None) -> str | None:
+    """干员页左下角写的是哪位干员（中文大字 + 英文代号，读几遍投票）；读不出、几种读法说法打平 → None。"""
+    return _vote(_page_reads(g, img if img is not None else g.screencap()))
+
+
+def _near_name(reads: list[list[str]], name: str) -> bool:
+    """认不出是谁时，按"应该是 name"核对：至少 NEAR_VOTES 遍读到和 name 字数相同、只错一个字的中文，
+    而且没有哪一遍认出是别的干员。12-10 真机：古米的名字在白底上，几遍都读成"占米"/"h米"
+    （两个字的名字，和古米、温米都只差一个字，按词表认不出是谁）。
+    代价：要的是温米、开错成古米、名字又读成"占米"时也会过（列表上认错、点错、名字读不全三件事一起出现才会）。"""
+    if any(w and w != name for texts in reads for w in (_who(t) for t in texts)):
+        return False
+    from maapilot.knowledge import gamedata
+    code = _skeleton(gamedata.codenames().get(name, ""))
+    allowed = 2 if len(code) >= 10 else 1 if len(code) >= 5 else 0
+
+    def near(t: str) -> bool:
+        s = re.sub(r"\s+", "", t)
+        if len(s) == len(name) and _lev(s, name) <= 1:
+            return True
+        sk = _skeleton(t)
+        return len(code) >= 3 and len(sk) >= 3 and _lev(sk, code) <= allowed
+
+    if sum(any(near(t) for t in texts) for texts in reads) >= NEAR_VOTES:
+        return True
+    # 名字的字被读散了（国度 → "国" / "度" / "面度"）：每个字都在某一遍里出现过
+    seen = "".join(t for texts in reads for t in texts)
+    return len(name) >= 2 and all(c in seen for c in name)
+
+
+# 英文代号是俄文字母的干员（古米 Гум、乌啾 Укусик、国度 Территория……）：OCR 俄文、拉丁的形近字母混着读
+# （"yKCиK"），核对时两边都换成拉丁的形近字母再比
+_CYR = str.maketrans("абвгдеёзийклмнопрстуфхцчшщъыьэюя",
+                     "a6brdee3uuknmhonpctyфxuywwbbb3ur")
+
+
+def _skeleton(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower().translate(_CYR))
+
+
+def page_is(g: Game, name: str, img=None) -> str | None:
+    """干员页是不是 name：认出是谁就返回谁（可能是别人）；认不出但读到的字只和 name 差一个字（见 _near_name）→ name；
+    都不行 → None。"""
+    reads = _page_reads(g, img if img is not None else g.screencap())
+    who = _vote(reads)
+    if who is None and _near_name(reads, name):
+        return name
+    return who
 
 
 def _wait_opened(g: Game) -> str | None:
@@ -208,7 +269,10 @@ def _open_card(g: Game, name: str, hit: OcrHit) -> None:
         g.tap(*card_tap(hit), delay=0.3)
         state = _wait_opened(g)
         if state == "page":
-            opened = page_operator(g)
+            opened = page_is(g, name)
+            if opened is None:                             # 页面刚出来、名字可能还没显示全：等一下再读一次
+                time.sleep(REREAD_DELAY)
+                opened = page_is(g, name)
             if opened == name:
                 return
             err = WrongOperator(name, opened)
