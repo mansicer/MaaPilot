@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        这里是公开的，谁都看得到：别贴截图、日志、会话记录，也别写游戏昵称、UID、账号里的数。
+        这里是公开的，谁都看得到：别贴截图、日志、会话记录，也别写游戏昵称、UID；账号里的数（材料、合成玉、练度）和问题无关就别写。
         完整的记录在反馈服务器上，开发者凭反馈编号就能查到。
         This page is public. Do not paste screenshots, logs or transcripts. Developers look up the full record by the feedback id.
   - type: input

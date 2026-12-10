@@ -125,7 +125,8 @@ maapilot feedback send <编号> --digest <给用户看过的那一版的 digest>
 
 ## 发不出去时：导出
 
-`send` 试了两三次还是 `network` / `upload_failed` / `server_full`，或者用户自己说不想经过反馈服务器，可以把要上传的内容另存一份：
+`send` 试了两三次还是 `network` / `upload_failed` / `server_full`，或者用户自己说不想经过反馈服务器，可以把要上传的内容另存一份
+（用户还没看过这份草稿的，先按第四步给他看）：
 
 ```
 maapilot feedback export <编号>
