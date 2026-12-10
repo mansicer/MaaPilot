@@ -1,8 +1,9 @@
 """`maapilot feedback …`：用户反馈。agent 起草一份（本机的草稿），在对话里给用户看过、用户同意后才上传。
 
 分工（skill `maapilot-feedback`）：
-- agent 写的：用户的反馈原话、这次会话的经过（`--session-file`，要不要另附带工具调用细节的原始记录 `--raw-session-file`
-  由 agent 自己整理、自己先脱敏）、它所在的 harness 和模型；
+- agent 写的：用户的反馈原话、这次会话经过的简短说明（`--session-file`）、它所在的 harness 和模型；
+- 原始会话记录（`session-raw.txt`）：默认由程序从 harness 的会话文件整理（`maapilot.tools.transcript`，Claude Code、Codex），
+  读写偏好、目标、配置的那几次调用不带内容；harness 的会话文件读不到时由 agent 自己整理（`--raw-session-file`）；`--no-transcript` 不带；
 - 程序收集的：版本、系统、环境检查各项通不通过、最近命令的成败和错误代码、最近一次日常各项成败。
   只取骨架：命令的参数、结果摘要（里面有货币数量、干员名）、目标、偏好都不带；
 - 程序兜底脱敏（`maapilot.tools.scrub`）：路径、用户名、模拟器地址、森空岛 uid 和昵称、agent 另外指定的字样。
@@ -32,7 +33,7 @@ from pathlib import Path
 from maapilot import paths
 from maapilot.cliutil import BAD_REQUEST, FAILED, NEEDS_USER, CliError
 from maapilot.oscompat import fs
-from maapilot.tools import common
+from maapilot.tools import common, transcript
 from maapilot.tools.scrub import Scrubber
 
 URL = "https://maapilot.sicer.top/feedback"
@@ -41,6 +42,7 @@ SCHEMA = 1
 MAX_BYTES = 5 * 1024 * 1024               # 上传的包（压缩后）的上限，服务器同样按这个数拒收
 MAX_TEXT = 200_000                        # 用户的话、会话经过：各自最多这么多字
 MAX_RAW = 3_000_000                       # 原始会话记录最多这么多字
+TRANSCRIPT_MAX = min(MAX_RAW, 1_000_000)  # 程序从会话文件整理的记录最多这么多字（太长的留开头和最近的）
 MAX_SHOTS = 4
 JOURNAL_ROWS = 40
 MAA_LOG_LINES = 200
@@ -412,7 +414,8 @@ def summary(d: Path) -> dict:
                         "shots": [p.name for p in bundle_files(d) if p.parent.name == SHOT_DIR],
                         "contact": bool(info.get("contact")),
                         "checks": len(auto.get("checks") or []), "journal": len(auto.get("journal") or []),
-                        "last_daily": bool(auto.get("last_daily"))},
+                        "last_daily": bool(auto.get("last_daily")),
+                        **_raw_source(d, st)},
            "category": info.get("category"), "harness": info.get("harness"), "model": info.get("model"),
            "scrubbed": st.get("scrubbed") or {}, "not_scrubbed": st.get("not_scrubbed") or [],
            "masks": len(st.get("masks") or []),
@@ -421,6 +424,15 @@ def summary(d: Path) -> dict:
     if st.get("status") == "sent":
         out["sent_at"], out["server_id"] = st.get("sent_at"), st.get("server_id")
     return out
+
+
+def _raw_source(d: Path, st: dict) -> dict:
+    """原始会话记录从哪来（claude-code / codex：程序读的会话文件；agent：agent 自己整理的）和程序整理时的数。"""
+    if not (d / "bundle" / RAW).is_file():
+        return {"raw_session_source": None, "raw_session_filtered": 0}
+    stats = st.get("transcript") if isinstance(st.get("transcript"), dict) else {}
+    return {"raw_session_source": st.get("raw_session_source") or "agent",
+            "raw_session_filtered": stats.get("filtered", 0), "transcript": stats or None}
 
 
 def _new_id() -> str:
@@ -441,6 +453,11 @@ def cmd_draft(args) -> dict:
         raise CliError("bad_arguments", "--harness 和 --model 都要写（不确定就写\"不确定\"，不要猜）", exit=BAD_REQUEST)
     session = _read_text(args.session_file, "会话经过", MAX_TEXT)
     raw = _read_text(args.raw_session_file, "原始会话记录", MAX_RAW) if args.raw_session_file else None
+    raw_source, tstats = ("agent" if raw is not None else None), None
+    if raw is None and not args.no_transcript:
+        t = transcript.load(args.harness, TRANSCRIPT_MAX)
+        if t is not None:
+            raw, raw_source, tstats = t.text, t.source, t.stats()
     shots = [_shot(s) for s in args.shot or []]
     if len(shots) > MAX_SHOTS:
         raise CliError("bad_arguments", f"截图最多 {MAX_SHOTS} 张", exit=BAD_REQUEST)
@@ -464,13 +481,17 @@ def cmd_draft(args) -> dict:
             for i, s in enumerate(shots, 1):
                 shutil.copyfile(s, d / "bundle" / SHOT_DIR / f"{i}{s.suffix.lower()}")
         _save_state(d, {"id": fid, "status": "draft", "created_at": info["created_at"], "masks": masks,
-                        "scrubbed": scrub.counts, "not_scrubbed": scrub.skipped})
+                        "scrubbed": scrub.counts, "not_scrubbed": scrub.skipped,
+                        "raw_session_source": raw_source, "transcript": tstats})
     except BaseException:                               # 起草到一半出错：不留半截的草稿
         shutil.rmtree(d, ignore_errors=True)
         raise
     out = summary(d)
     out["hint"] = ("在对话里给用户看要上传什么（用户的话和会话经过贴全文，别的各说一句），用户说可以再 "
                    f"maapilot feedback send {fid} --digest {out['digest']}")
+    if raw_source in (transcript.CLAUDE, transcript.CODEX):
+        out["hint"] += ("。原始会话记录是程序从这次会话的记录文件整理的、默认带上：告诉用户带了它、多大、去掉和隐去了什么，"
+                        "贴出开头一段（feedback show --part raw-session），问要不要去掉")
     return out
 
 
@@ -525,6 +546,10 @@ def cmd_redact(args) -> dict:
     for k, v in scrub.counts.items():
         total[k] = total.get(k, 0) + v
     st.update(masks=masks, scrubbed=total, not_scrubbed=scrub.skipped)
+    if "raw-session" in removed:
+        st.update(raw_session_source=None, transcript=None)
+    elif args.raw_session_file:
+        st.update(raw_session_source="agent", transcript=None)
     _save_state(d, st)
     return summary(d)
 
@@ -658,7 +683,8 @@ def register(sub) -> None:
     p.add_argument("--effort", help="思考强度等设置（知道才写）")
     p.add_argument("--category", default="other", help=" / ".join(CATEGORIES))
     p.add_argument("--contact", help="用户愿意留的联系方式（用户说了才带；原样上传，不脱敏）")
-    p.add_argument("--raw-session-file", help="带工具调用细节的原始会话记录（用户同意才带；agent 自己整理、先脱敏）")
+    p.add_argument("--raw-session-file", help="agent 自己整理的原始会话记录（harness 的会话文件程序读不到时才写；先脱敏）")
+    p.add_argument("--no-transcript", action="store_true", help="不从 harness 的会话文件取原始会话记录")
     p.add_argument("--shot", action="append", help="截图（private/ 下的图片：PNG / JPEG；用户同意才带；可以写几次）")
     p.add_argument("--maa-log", action="store_true", help="带上最近一份 MAA 日志的末尾（用户同意才带）")
     p.add_argument("--mask", action="append", help="另外要隐去的字样（至少两个字；可以写几次）")

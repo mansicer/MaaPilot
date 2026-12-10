@@ -1043,7 +1043,7 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
 
 | 命令 | 做什么 |
 |---|---|
-| `feedback draft --text-file <文件> --session-file <文件> --harness <名字> --model <型号> [--category bug\|experience\|idea\|other] [--harness-version V] [--effort E] [--contact C] [--raw-session-file <文件>] [--shot <图片>]… [--maa-log] [--mask <字样>]… [--no-checks]` | 收集、脱敏，存成草稿 `private/feedback/<编号>/`。`--text-file` 是用户的反馈原话（写成文件：原话里有引号、`$` 这些符号也不会被 shell 解释；短而没有特殊符号的可以用 `--text`）。文本文件都要是 UTF-8（别的编码拒绝：脱敏认不出里面的东西），`private/` 下只收 `private/feedback/` 里的。`--mask` 的字样至少两个字。`--contact` 原样上传、不脱敏。起草到一半出错不留半截的草稿。`--session-file` 是 agent 写的会话经过，`--raw-session-file` 是 agent 自己整理的带工具调用细节的原始记录（程序不读 harness 的会话文件）；`--shot` 只收 `private/` 下的图片（PNG / JPEG），最多 4 张；`--maa-log` 带最近一份 maa-cli 日志的最后 200 行。`--raw-session-file`、`--shot`、`--maa-log`、`--contact` 用户同意才带 |
+| `feedback draft --text-file <文件> --session-file <文件> --harness <名字> --model <型号> [--category bug\|experience\|idea\|other] [--harness-version V] [--effort E] [--contact C] [--raw-session-file <文件> \| --no-transcript] [--shot <图片>]… [--maa-log] [--mask <字样>]… [--no-checks]` | 收集、脱敏，存成草稿 `private/feedback/<编号>/`。`--text-file` 是用户的反馈原话（写成文件：原话里有引号、`$` 这些符号也不会被 shell 解释；短而没有特殊符号的可以用 `--text`）。文本文件都要是 UTF-8（别的编码拒绝：脱敏认不出里面的东西），`private/` 下只收 `private/feedback/` 里的。`--mask` 的字样至少两个字。`--contact` 原样上传、不脱敏。起草到一半出错不留半截的草稿。`--session-file` 是 agent 写的会话经过（简短说明）。原始会话记录 `session-raw.txt` 默认由程序从 harness 的会话记录文件整理（见下面「原始会话记录」）；读不到时没有，agent 自己整理的用 `--raw-session-file` 给（给了就不读会话文件）；`--no-transcript` 不带。`--shot` 只收 `private/` 下的图片（PNG / JPEG），最多 4 张；`--maa-log` 带最近一份 maa-cli 日志的最后 200 行。`--shot`、`--maa-log`、`--contact` 用户同意才带 |
 | `feedback show <编号> [--part info\|session\|raw-session\|maa-log] [--offset N]` | 草稿的概况；`--part` 另给那一部分脱敏后的文字（`part: {name, chars, offset, text, more}`，一次 20000 字，`more` 为真就加 `--offset` 接着取） |
 | `feedback redact <编号> [--mask <字样>]… [--remove raw-session\|maa-log\|shots\|contact]… [--text-file <文件>] [--text <新原话>] [--session-file <文件>] [--raw-session-file <文件>]` | 改草稿：再隐去字样（原样匹配，对所有文字生效，记在本机的 `state.json` 里）、去掉某一部分、换掉文字。改完 `digest` 变了 |
 | `feedback send <编号> --digest <digest>` | 上传。`--digest` 是给用户看过的那一版的 |
@@ -1056,8 +1056,11 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
 {"id": "fb-20261120-231317-634e", "status": "draft", "digest": "d2b4d3b12320462a", "dir": "private/feedback/fb-…",
  "upload_bytes": 1749, "too_big": false, "max_bytes": 5242880,
  "parts": [{"file": "feedback.json", "bytes": 2210}, {"file": "session.md", "bytes": 512, "chars": 180}],
- "includes": {"session": true, "raw_session": false, "maa_log": false, "shots": [], "contact": false,
-              "checks": 12, "journal": 40, "last_daily": true},
+ "includes": {"session": true, "raw_session": true, "maa_log": false, "shots": [], "contact": false,
+              "checks": 12, "journal": 40, "last_daily": true,
+              "raw_session_source": "claude-code", "raw_session_filtered": 2,
+              "transcript": {"source": "claude-code", "chars": 48210, "messages": 31, "tool_calls": 57,
+                             "filtered": 2, "trimmed": 4, "cut": 0}},
  "category": "bug", "harness": {"name": "…", "version": null, "env": {…}}, "model": {"name": "…", "effort": null},
  "scrubbed": {"路径": 2, "邮箱": 1}, "not_scrubbed": [], "masks": 0,
  "url": "https://maapilot.sicer.top/feedback", "url_is_default": true, "expired": false}
@@ -1065,6 +1068,17 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
 
 `not_scrubbed`：这台电脑上已知、但只有一个字所以没法换的值是哪几类（如 `["账号"]`：一个字的昵称）；不为空时 agent 自己把那个字从文字里改掉。
 `url_is_default` 为假：上传地址被环境变量改过，要告诉用户发到哪里。`expired` 为真：草稿起草超过 48 小时，服务器不收了，要重新起草。
+
+**原始会话记录**（`session-raw.txt`）：`includes.raw_session_source` 说它从哪来——`claude-code` / `codex`（程序读的会话记录文件）、`agent`（`--raw-session-file`）、`null`（没带）。
+`raw_session_filtered` 是有几次调用的内容没附；`includes.transcript` 是程序整理时的数（`messages` 用户和 agent 的话几条、`tool_calls` 工具调用几次、
+`filtered` 同上、`trimmed` 几次长输出只留了头尾、`cut` 整份太长中间去掉了多少字），agent 给的或没带时是 `null`。`redact --remove raw-session` 照样能去掉。
+- 去哪找：Claude Code 按环境变量 `CLAUDE_CODE_SESSION_ID` 找 `~/.claude/projects/<项目文件夹路径，非字母数字都换成 ->/<编号>.jsonl`（`CLAUDE_CONFIG_DIR` 改过位置就在那下面；文件夹名对不上就在 projects 下按文件名找）；
+  Codex 按 `CODEX_THREAD_ID` 找 `$CODEX_HOME/sessions/<年>/<月>/<日>/rollout-<时间>-<编号>.jsonl`（`CODEX_HOME` 默认 `~/.codex`）。两个都在时 `--harness` 写的名字带 Codex 的先找 Codex。
+  别的 harness、找不到、读不了：不带，也不报错。
+- 整理成的文字：用户的话、agent 的回复、每次工具调用（名字和参数）、工具输出（超过 4000 字的留头尾）。
+  不带：系统提示、思考过程、harness 塞进来的提醒和钩子输出、压缩时生成的摘要、子 agent 的内部记录。
+  参数里提到 `private/memory/`、`private/goals.md`、`private/config.yaml`、`private/skland*` 的调用：输出换成一行"（读了 <文件>，内容未附）"，参数只留路径和命令的第一行。
+  整份最多 100 万字，超过的留开头一成和最近的部分。之后和别的文字一样过一遍脱敏。
 
 要上传的内容就是 `bundle/` 里程序自己放进去的那几种文件（别的文件不算、不上传）：
 
