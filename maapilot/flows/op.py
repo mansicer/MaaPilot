@@ -73,6 +73,9 @@ def _verify_upgrade(g, name: str, elite: int, level: int, skill: int | None, err
     """快捷操作中途报错时，回干员页重读一次练度（只读）：已经到目标了 → 当成做成（返回和 upgrade_one 一样的 dict，
     start 取报错时带的）；没到、读不出 → None（照原样报失败）。10-05、10-06 升到 7 级其实成了却报失败。"""
     from maapilot.crew import upgrade as up
+    from maapilot.crew.oplist import WrongOperator
+    if isinstance(err, WrongOperator):                  # 开错了人：什么都没做，不再去点开核对
+        return None
     try:
         cur = up.read_operator(g, name)
     except Exception:                                   # noqa: BLE001

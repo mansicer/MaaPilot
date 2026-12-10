@@ -36,6 +36,8 @@ description: 在游戏里给明日方舟干员升级、精英化、升技能、�
 
 其余命令成功时 `data` 有 `before`、`after`（前后的练度）。花了多少命令不算：动手前后各跑一次 `state depot`，对比着汇报。
 后备命令失败（`shortcut_failed`）时看 `data.stage`（做到哪一步）、`data.done`（已经做了的部分）、`data.shot`（失败时的截图，用读图看），**从卡住的地方接着手动做**，别从头再来一遍（已经升上去的不会退回）。
+`op upgrade`、`state op` 报 `wrong_operator`：点开的不是这位干员（`data.opened` 是点开的那位，`null` 是名字没读出来），
+程序按了返回、什么都没点；`data.back_ok` 为 `false` 时没能确认回到了干员列表，先 `screen shot` 看停在哪、回到干员列表。看 `data.shot` 确认，在列表里自己找到这位干员点开（`screen ocr` 认名字、点卡片中间），核对左下角的名字再接着做。
 退出码 2（参数写错、名字认不出）先改参数；4 是模拟器被占用，等一会儿；5（`maacore_missing`）是没装干员培养用的 MAA 本体，跑 `maapilot doctor --fix`。
 
 ## 手动操作的基本功

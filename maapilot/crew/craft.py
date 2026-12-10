@@ -10,6 +10,7 @@ import time
 
 from maapilot.crew import overlays, reading
 from maapilot.crew.core import Game
+from maapilot.crew.oplist import settle
 from maapilot.knowledge import recipes as _recipes
 
 # 中文名视图（OCR 只认名字）：{名: {count, lmd, costs: {名: n}}}，只含精英材料配方；数据源见 maapilot.knowledge.recipes
@@ -48,10 +49,12 @@ COUNT_ROI = (1040, 330, 140, 90)
 BTN_PLUS, BTN_MINUS, BTN_MIN = (1073, 288), (1073, 477), (1210, 477)
 BTN_START = (1110, 635)
 STOP_WORDS = ("不足", "无法", "失败", "上限")
+PRODUCT_ROI = (480, 530, 260, 55)    # 选中配方后正中成品图下面的名字（"酮阵列"）
+FORMULA_TRIES = 2
 
 
 class CraftError(RuntimeError):
-    pass
+    shot = None
 
 
 def goto_workshop(g: Game) -> None:
@@ -87,17 +90,47 @@ def _is_formula(text: str, name: str, vocab) -> bool:
     return _norm(text) == _norm(name) or reading.matches(text, name, vocab)
 
 
-def select_formula(g: Game, name: str, max_pages: int = 20) -> None:
+class WrongFormula(CraftError):
+    """选中的配方不是要合的（selected：认出来的是哪个；None = 读不出）。还没点开始加工，什么都没花。"""
+    error_code = "wrong_formula"
+
+    def __init__(self, name: str, selected: str | None):
+        self.name, self.selected = name, selected
+        super().__init__(f"selected formula {selected!r} instead of {name!r}" if selected
+                         else f"could not confirm the selected formula is {name!r} (name unreadable)")
+
+
+def selected_formula(g: Game, img=None) -> str | None:
+    """加工站正中写的成品名（选中的是哪个配方）：精英材料配方名里认（读错一个字也算，三个字以上）；读不出 → None。"""
     vocab = list(_recipes.workshop_by_name())
+    for h in g.ocr(PRODUCT_ROI, img):
+        exact = [n for n in vocab if _norm(h.text) == _norm(n)]
+        if exact:
+            return exact[0]
+        w = reading.best_word(h.text, vocab)
+        if w:
+            return w
+    return None
+
+
+def _list_page(g: Game) -> None:
+    """配方列表往下翻一页：按住拖、停一下再松手（不带惯性，每次挪得一样多）；只有 adb input 时退回划。"""
+    try:
+        g.drag(640, 550, 640, 300, hold_ms=0, duration_ms=800, delay=0.3)
+    except RuntimeError:
+        g.swipe(640, 550, 640, 400, duration_ms=800, delay=0.3)
+
+
+def _pick_formula(g: Game, name: str, vocab: list[str], max_pages: int) -> None:
     g.tap(*FORMULA_CENTER, delay=2.0)
     hit = g.wait(r"精英材料", (60, 190, 180, 60))
     g.tap_hit(hit, delay=1.5)
     for _ in range(6):                                   # the picker remembers its scroll position
         g.swipe(640, 300, 640, 600, duration_ms=300, delay=0.4)
-    time.sleep(0.8)
     prev = None
     for _ in range(max_pages):
-        hits = [h for h in g.ocr(LIST_ROI) if h.score > 0.6]
+        img = settle(g, LIST_ROI)                        # 列表停稳再认字（12-09：干员列表滑着认字点偏过）
+        hits = [h for h in g.ocr(LIST_ROI, img) if h.score > 0.6]
         names = [h.text for h in hits]
         for h in hits:
             if _is_formula(h.text, name, vocab):
@@ -110,9 +143,23 @@ def select_formula(g: Game, name: str, max_pages: int = 20) -> None:
         if names == prev:
             break
         prev = names
-        g.swipe(640, 550, 640, 300, duration_ms=800, delay=1.2)
+        _list_page(g)
     g.save("select_formula_fail")
     raise CraftError(f"formula {name!r} not found in 精英材料")
+
+
+def select_formula(g: Game, name: str, max_pages: int = 20) -> None:
+    """选中配方 name，再读正中的成品名核对；不是它就重选一次，还不对抛 WrongFormula（还没点开始加工）。"""
+    vocab = list(_recipes.workshop_by_name())
+    got = None
+    for _ in range(FORMULA_TRIES):
+        _pick_formula(g, name, vocab, max_pages)
+        got = selected_formula(g)
+        if got == name:
+            return
+    err = WrongFormula(name, got)
+    err.shot = g.save("select_formula_wrong")
+    raise err
 
 
 ING_ROI = (520, 280, 180, 60)      # "have/need" label under the top ingredient

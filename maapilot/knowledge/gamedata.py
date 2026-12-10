@@ -80,6 +80,15 @@ def operators() -> dict[str, dict]:
             if cid.startswith("char_") and c["profession"] not in ("TOKEN", "TRAP")}
 
 
+@lru_cache(maxsize=1)
+def codenames() -> dict[str, str]:
+    """Chinese name -> English codename (character_table `appellation`, e.g. 白金 -> Platinum) for every operator
+    in `operators()`; operators without one are left out."""
+    table = _character_table()
+    return {name: str(table[o["id"]]["appellation"]) for name, o in operators().items()
+            if table[o["id"]].get("appellation")}
+
+
 def character(name: str) -> dict:
     """character_table entry for `name` (Chinese). Raises UnknownNameError(name) if not found."""
     c = _by_name().get(name)
