@@ -9,7 +9,23 @@ description: 把用户的使用反馈发给 MaaPilot 开发者 via MaaPilot —�
 没有用户在对话里亲口同意，什么都不上传；定时日常里不发反馈（程序也会拒绝）。
 
 你**主动提**的时机：同一件事反复做不成、你判断是 MaaPilot 自己的问题（不是用户环境的问题）时，可以问一句"要不要把这个问题反馈给开发者"。用户说不用就不再提。
-定时日常里（用户不在）不提、不起草、不发：写进总结"要你决定的事"。
+定时日常里（用户不在）见下面「定时日常里遇到认不出的错」：只起草、不发。
+
+**用户关掉了反馈**：`private/config.yaml` 里写着 `feedback: { enabled: false }` 时，不主动提反馈、不起草（程序也会拒绝，`feedback_disabled`，退出码 3）。
+用户自己说要反馈时，告诉他反馈功能被关掉了，问要不要打开（打开就是把那一项改成 `true` 或删掉；用户同意了再改）。
+
+## 定时日常里遇到认不出的错
+
+定时日常里（用户不在）遇到你认不出、按 `maapilot-recovery` 也处理不了的错，可以**先起草一份、不发**：
+
+- 原话文件由你写，开头注明"定时日常里 agent 起草，用户还没看过"，再写清出了什么错、你期望的是什么；会话经过照第一步写。
+- 类别一般是 `bug`；问题出在哪（`--area`）照下面第三步判断。要用户同意才带的那几样（第二步）先不带，等用户回来再问。
+- 不发（日常在跑、没收尾时程序也会拒绝）。在日常总结"要你决定的事"里写一行："遇到一个处理不了的问题，起草了一份反馈，等你看过再决定发不发。"
+- 用户回来、在对话里回话后（先 `daily done` 收尾），用 `maapilot feedback list` 找到这份草稿（`status` 是 `draft` 的），从第四步接着做：
+  给用户看、按用户的话改（原话可以换成用户自己的话）、用户同意了再发。用户不想发就 `discard`。
+  原始会话记录起草时程序已经带上了（取不到的，用户想带就用 `redact --raw-session-file` 加上你整理的）；
+  截图、MAA 日志、联系方式用户想带的，`redact` 加不了，丢掉这份、用同样的文件带上它们重新起草。
+  草稿起草 28 天内都能发。
 
 ## 第一步：问清楚、写会话经过
 
@@ -46,8 +62,18 @@ description: 把用户的使用反馈发给 MaaPilot 开发者 via MaaPilot —�
 ## 第三步：起草
 
 ```
-maapilot feedback draft --text-file <原话的文件> --session-file <会话经过的文件> --harness "<harness>" --model "<模型>" --category <bug|experience|idea|other>
+maapilot feedback draft --text-file <原话的文件> --session-file <会话经过的文件> --harness "<harness>" --model "<模型>" --category <bug|experience|idea|good|other> --area <maapilot|agent|maa|game|unsure>
 ```
+
+类别（`--category`）按用户想说的事挑一个：
+- `bug`：出错了、结果不对。
+- `experience`：能用但不顺手、太慢、说法看不懂。
+- `idea`：想要的新功能、新做法。
+- `good`：表现得好、想表扬的。
+- `other`：以上都不是（比如测试报告）。
+
+问题出在哪（`--area`）由你判断：`maapilot`（MaaPilot 的命令、说明写错了或做不到）、`agent`（你自己判断错了、做法不对）、`maa`（MAA 识别或操作出错）、
+`game`（游戏本身的变化，如新界面、维护）、`unsure`（看不出来）。拿不准就写 `unsure`，别硬猜；建议、表扬这类说不上"出在哪"的可以不写。
 
 知道才加：`--harness-version`、`--effort`。用户同意了才加：`--shot`、`--maa-log`、`--contact`。
 原始会话记录程序自己取（`--harness` 写的名字带 Claude Code 或 Codex 时先找那个的记录）；用户事先说了不要就加 `--no-transcript`；程序取不到、你自己整理的才加 `--raw-session-file`。
@@ -64,7 +90,7 @@ maapilot feedback draft --text-file <原话的文件> --session-file <会话经�
 照 `feedback show <编号>`（要全文加 `--part info|session|raw-session|maa-log`）的内容说，不要凭记忆说：
 
 - **贴全文**：用户的反馈原话、你写的会话经过（`--part session` 取脱敏后的那一版来贴）。
-- **各说一句**：你用的 harness 和模型；版本和系统；"环境检查 N 项的结果、最近 N 条命令的成败、最近一次日常的结果"。用户想看就贴。
+- **各说一句**：类别和你判断的问题出在哪（"我觉得问题出在 MAA 的识别上"），用户觉得不对可以改；你用的 harness 和模型；版本和系统；"环境检查 N 项的结果、最近 N 条命令的成败、最近一次日常的结果"。用户想看就贴。
 - **原始会话记录**（`includes.raw_session` 为真时）一定要说清：
   - 带了这次会话的完整记录（`raw_session_source` 是 `claude-code` / `codex`：程序从会话记录文件整理的；`agent`：你整理的），有多少字（`parts` 里 `session-raw.txt` 的 `chars`）；
   - 去掉了什么：系统提示、思考过程、harness 的提醒不带；`raw_session_filtered` 次读写偏好、目标、配置的内容没附；
@@ -79,7 +105,7 @@ maapilot feedback draft --text-file <原话的文件> --session-file <会话经�
 
 - **可以** → 第五步。
 - **改一改**（去掉某部分（包括原始会话记录）、某句话不要、某个词要隐去）→ `maapilot feedback redact <编号>`：`--remove raw-session|maa-log|shots|contact`、
-  `--mask "<字样>"`、`--text-file <改过的原话文件>`、`--session-file <改过的文件>`、`--raw-session-file <改过的文件>`。
+  `--mask "<字样>"`、`--text-file <改过的原话文件>`、`--session-file <改过的文件>`、`--raw-session-file <改过的文件>`、`--area <出在哪>`。
   改完 `digest` 变了：把改过的部分重新给用户看，再问一次。
 - **不发了** → `maapilot feedback discard <编号>`。
 
@@ -95,9 +121,10 @@ maapilot feedback send <编号> --digest <给用户看过的那一版的 digest>
   稍后原样再发一次（内容没变就不用再问；服务器已经收到过的话会认出是同一份，不会存两份）。`rate_limited` 过几分钟，`server_full` 要等明天。
   用户不在的时候（定时日常）不重发。试了两三次还不行，告诉用户可以去 GitHub 提 issue，不要一直试。
 - `draft_expired` / `rejected` / `bad_draft`（退出码 2）：这份草稿发不出去了，原样重发没用。`feedback discard` 丢掉，用同样的文件重新起草，
-  把新草稿给用户看过（内容没变可以只说"和刚才那份一样，重新起草了一份"）、同意后再发。草稿起草超过 48 小时就会这样：用户隔了两天才回话时，先重新起草。
+  把新草稿给用户看过（内容没变可以只说"和刚才那份一样，重新起草了一份"）、同意后再发。草稿起草超过 28 天就会这样：用户隔了很久才回话时，先重新起草。
 - `too_big`（退出码 2）：包超过 5 MB。问用户去掉截图还是原始会话记录，`redact` 后重新给用户看。
 - `needs_user`（退出码 3）：有日常在跑或没收尾。等 `daily done` 收尾后再发。
+- `feedback_disabled`（退出码 3）：用户关掉了反馈，没有发。告诉用户，不再提（见开头「用户关掉了反馈」）。
 
 ## 脱敏
 

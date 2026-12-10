@@ -21,11 +21,11 @@ B 的命令：`daily done`、`daily run / status`、`daily unschedule`、`goals 
 两边的格式要一起改：接收端的测试用客户端真实生成的请求体，改了格式就重新生成那份样例。
 
 **发送**：把 `bundle/` 打成 zip，`multipart/form-data` POST 到 `https://maapilot.sicer.top/feedback`（环境变量 `MAAPILOT_FEEDBACK_URL` 可以指到别处，开发用），
-两个字段：`manifest`（JSON：`schema, id, created_at, category, maapilot, digest, bytes, preview, sha256, files`；`preview` 是脱敏后的用户原话开头 80 个字，服务器通知开发者时显示）和 `bundle`（zip）；
+两个字段：`manifest`（JSON：`schema, id, created_at, category, maapilot, digest, bytes, preview, sha256, files`，加上可选的 `area`；`category` 是 `bug / experience / idea / good / other`，`area`（问题出在哪）是 `maapilot / agent / maa / game / unsure`，没写就不带；`preview` 是脱敏后的用户原话开头 80 个字，服务器通知开发者时显示）和 `bundle`（zip）；
 请求头 `X-MaaPilot-Feedback: 1`。服务器回 `{"ok": true, "id": "<同一个编号>"}` 才算发出去了（别的 2xx 回复不算）；同一份内容重发，服务器认得出、照样回成功。成功后 `data`：`{sent, id, server_id, sent_at, bytes}`，草稿标成 `sent`。
 
 接收端的检查（任何一项不过都不落盘）：请求头和 multipart；大小不超过 5 MB；同一个 IP 60 秒内不超过 5 份（429 `rate_limited`）、当天不超过 200 份（429 `daily_limit`）；
-清单的版本、编号格式和日期（离当天超过 3 天不收，所以客户端 48 小时后就不发了）、类别、文件名白名单；包是 zip、大小和 sha256 与清单一致、里面的文件和清单列的一样。
+清单的版本、编号格式和日期（离当天超过 30 天不收，所以客户端 28 天后就不发了：定时日常里起草的，用户隔几天回来还能发）、类别、`area`（不认识的回 400 `bad_area`；没有或 null 照收，旧的客户端不带它）、文件名白名单；包是 zip、大小和 sha256 与清单一致、里面的文件和清单列的一样。
 同一个编号原样重发回 200（`duplicate: true`），换了内容回 409 `id_taken`。4xx 带 `error` 的客户端报 `rejected`（不让 agent 原样重试）。
 
 ## Codex 命令规则
