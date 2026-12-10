@@ -55,6 +55,7 @@ harness 的定时到点给你一句"定时日常（04:40）：按 skill maapilot
   `evidence` 是失败那一刻的截图和 MAA 自己存的截图）。马上按 `maapilot-recovery`「先看」：看这几张截图、`maapilot maa why` 看经过、判断原因，再看屏幕处理；
   被登出 / 掉线按 `maapilot-recovery`「掉线、被登出」；游戏要更新（任务是 `game_update`）按 `maapilot-events`「维护结束」。
   处理好后 `maapilot daily run --only <rest 用逗号连起来>` 接着跑。处理不了的项就不再跑，写进总结，`rest` 里后面的照样接着跑（`--only` 去掉这一项）。
+  认不出、处理不了的错：用户不在时可以按 `maapilot-feedback`「定时日常里遇到认不出的错」起草一份反馈（不发），在"要你决定的事"里写一行，等用户回来看过再决定发不发。
 - `failed` 里有失败的项：同样按 `maapilot-recovery` 处理，处理完 `daily run --only <这几项>` 补跑。
   刷理智（`farm`）超时、失败也一样用 `daily run --only farm` 补跑，不要自己 `maa fight` 代替：自己刷的不算进这次日常，汇报里刷理智会一直算失败。
   （有进行中的目标时刷理智本来就交给你，按「目标部分」用 `maa fight`，不在此列。）

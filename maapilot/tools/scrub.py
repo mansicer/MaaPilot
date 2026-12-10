@@ -15,6 +15,7 @@ import getpass
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from maapilot import paths
@@ -22,6 +23,7 @@ from maapilot.tools.log_summary import scrub_text
 
 MASKED = "<已隐去>"
 USERNAME = "用户名"
+GIT_USER = "git 用户名"
 PATH = "路径"
 MASK = "指定的字样"
 MIN_CHARS = 2                             # 一个字的不换
@@ -95,16 +97,41 @@ def known_values() -> list[tuple[str, str, str]]:
         add(store.get("did"), MASKED, "凭据")
     except Exception:                                   # noqa: BLE001 - 没接森空岛、文件读不了
         pass
+    name = git_user()
+    if name and name.lower() not in _GENERIC_USERS and name.lower() != user.lower():
+        add(name, USER_MARK, GIT_USER)
     for key in ("CLAUDE_CODE_USER_EMAIL", "CLAUDE_CODE_ACCOUNT_UUID", "CLAUDE_CODE_ORGANIZATION_UUID"):
         add(os.environ.get(key), MASKED, "账号")
     return out
 
 
+def git_user() -> str:
+    """这台电脑上 git 配置的用户名（提交者的名字，可能是真名）；读不到 → ""。"""
+    try:
+        r = subprocess.run(["git", "config", "--get", "user.name"], cwd=paths.ROOT, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _repo() -> tuple[str, str]:
+    from maapilot.knowledge.updates import MAAPILOT_REPO
+    owner, _, name = MAAPILOT_REPO.partition("/")
+    return owner, name
+
+
 def _pattern(value: str, kind: str) -> re.Pattern:
-    flags = re.IGNORECASE if kind in (PATH, USERNAME) else 0
+    flags = re.IGNORECASE if kind in (PATH, USERNAME, GIT_USER) else 0
     body = re.escape(value)
-    if kind == USERNAME:                                # 整词，后面也不是域名的一段
-        return re.compile(rf"(?<![A-Za-z0-9_-]){body}(?![A-Za-z0-9_-]|\.(?:{_TLDS})\b)", flags)
+    if kind in (USERNAME, GIT_USER):
+        # 整词，后面也不是域名的一段。"-" 算词的边界：Claude 的会话文件夹名（C--Users-<用户名>-<项目>）、
+        # pytest-of-<用户名> 这类拼起来的名字里也要换掉
+        before = after = ""
+        owner, repo = _repo()
+        if kind == GIT_USER and value.lower() == owner.lower():  # 仓库地址里的主人名（owner/MaaPilot）是公开的，留着
+            before, after = r"(?<!github\.com/)", rf"(?!/{re.escape(repo)}\b)"
+        return re.compile(rf"(?<![A-Za-z0-9_]){before}{body}{after}(?![A-Za-z0-9_]|\.(?:{_TLDS})\b)", flags)
     if value.isascii() and len(value) < WORD_BELOW:     # 短的 ASCII 字样：整词
         return re.compile(rf"(?<![A-Za-z0-9_]){body}(?![A-Za-z0-9_])", flags)
     return re.compile(body, flags)

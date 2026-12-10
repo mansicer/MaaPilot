@@ -1,8 +1,9 @@
 """`maapilot feedback …`：用户反馈。agent 起草一份（本机的草稿），在对话里给用户看过、用户同意后才上传。
 
 分工（skill `maapilot-feedback`）：
-- agent 写的：用户的反馈原话、这次会话的经过（`--session-file`，要不要另附带工具调用细节的原始记录 `--raw-session-file`
-  由 agent 自己整理、自己先脱敏）、它所在的 harness 和模型；
+- agent 写的：用户的反馈原话、这次会话经过的简短说明（`--session-file`）、它所在的 harness 和模型；
+- 原始会话记录（`session-raw.txt`）：默认由程序从 harness 的会话文件整理（`maapilot.tools.transcript`，Claude Code、Codex），
+  读写偏好、目标、配置的那几次调用不带内容；harness 的会话文件读不到时由 agent 自己整理（`--raw-session-file`）；`--no-transcript` 不带；
 - 程序收集的：版本、系统、环境检查各项通不通过、最近命令的成败和错误代码、最近一次日常各项成败。
   只取骨架：命令的参数、结果摘要（里面有货币数量、干员名）、目标、偏好都不带；
 - 程序兜底脱敏（`maapilot.tools.scrub`）：路径、用户名、模拟器地址、森空岛 uid 和昵称、agent 另外指定的字样。
@@ -11,7 +12,8 @@
 
 草稿在 `private/feedback/<编号>/`：`bundle/` 里是要上传的全部内容（上传的就是这个文件夹打的包，一个字节不多），
 `state.json` 是本机的记录（状态、指定隐去的字样），不上传。
-`send` 要带上给用户看过的那一版的 `digest`：草稿之后被改过就对不上，拒绝发送。日常在跑或没收尾时不发（用户多半不在）。
+`send` 要带上给用户看过的那一版的 `digest`：草稿之后被改过就对不上，拒绝发送。日常在跑或没收尾时不发（用户多半不在），
+起草可以（定时日常里遇到认不出的错先起草，等用户回来看过再发）。`config.yaml` 的 `feedback.enabled: false` 关掉反馈：起草、发送都拒绝。
 
 发出去以后（`issue`）：用户愿意的话，agent 另写一份公开 issue 的标题和正文，程序再脱敏一遍、拼成 GitHub 新建 issue 的地址，
 用户自己打开、用自己的账号提交（程序不开浏览器、不连 GitHub）。会话记录只在反馈服务器上，不进 issue。
@@ -37,7 +39,7 @@ from pathlib import Path
 from maapilot import paths
 from maapilot.cliutil import BAD_REQUEST, FAILED, NEEDS_USER, CliError
 from maapilot.oscompat import fs
-from maapilot.tools import common
+from maapilot.tools import common, transcript
 from maapilot.tools.scrub import Scrubber
 
 URL = "https://maapilot.sicer.top/feedback"
@@ -46,14 +48,16 @@ SCHEMA = 1
 MAX_BYTES = 5 * 1024 * 1024               # 上传的包（压缩后）的上限，服务器同样按这个数拒收
 MAX_TEXT = 200_000                        # 用户的话、会话经过：各自最多这么多字
 MAX_RAW = 3_000_000                       # 原始会话记录最多这么多字
+TRANSCRIPT_MAX = min(MAX_RAW, 1_000_000)  # 程序从会话文件整理的记录最多这么多字（太长的留开头和最近的）
 MAX_SHOTS = 4
 JOURNAL_ROWS = 40
 MAA_LOG_LINES = 200
 PREVIEW_CHARS = 80                        # 清单里带的原话开头：服务器通知开发者时显示
 SHOW_CHARS = 20_000                       # `show --part` 一次给多少字
-CATEGORIES = ("bug", "experience", "idea", "other")
+CATEGORIES = ("bug", "experience", "idea", "good", "other")
 ID_RE = re.compile(r"fb-(\d{8})-\d{6}-[0-9a-f]{4}")
-MAX_AGE_H = 48                            # 草稿放久了服务器不收（编号里的日期离当天太远）：超过这么久就要重新起草
+MAX_AGE_H = 28 * 24                       # 草稿放久了服务器不收（编号里的日期离当天超过 30 天）：超过这么久就要重新起草
+AREAS = ("maapilot", "agent", "maa", "game", "unsure")    # 问题出在哪（agent 判断，用户可以改）
 
 # 上传的文件名（都在 bundle/ 下）
 INFO, SESSION, RAW, MAA_LOG, SHOT_DIR = "feedback.json", "session.md", "session-raw.txt", "maa-log.txt", "shots"
@@ -417,15 +421,42 @@ def summary(d: Path) -> dict:
                         "shots": [p.name for p in bundle_files(d) if p.parent.name == SHOT_DIR],
                         "contact": bool(info.get("contact")),
                         "checks": len(auto.get("checks") or []), "journal": len(auto.get("journal") or []),
-                        "last_daily": bool(auto.get("last_daily"))},
+                        "last_daily": bool(auto.get("last_daily")),
+                        **_raw_source(d, st)},
            "category": info.get("category"), "harness": info.get("harness"), "model": info.get("model"),
            "scrubbed": st.get("scrubbed") or {}, "not_scrubbed": st.get("not_scrubbed") or [],
            "masks": len(st.get("masks") or []),
            "url": url, "url_is_default": url == URL,
            "expired": age is not None and age > MAX_AGE_H and st.get("status") != "sent"}
+    out["area"] = info.get("area")
     if st.get("status") == "sent":
         out["sent_at"], out["server_id"] = st.get("sent_at"), st.get("server_id")
     return out
+
+
+def _require_enabled() -> None:
+    """用户在 config.yaml 里关掉了反馈（`feedback.enabled: false`）→ 拒绝（退出码 3）。"""
+    from maapilot import config
+    if not config.feedback_enabled():
+        raise CliError("feedback_disabled", "用户在 config.yaml 里关掉了反馈（feedback.enabled: false），不起草、不发送", exit=NEEDS_USER,
+                       hint="不再向用户提反馈；用户想重新打开，把 config.yaml 的 feedback.enabled 改成 true")
+
+
+def _area(v) -> str | None:
+    if v is None:
+        return None
+    if v not in AREAS:
+        raise CliError("bad_arguments", f"--area 只能是 {' / '.join(AREAS)}", exit=BAD_REQUEST)
+    return v
+
+
+def _raw_source(d: Path, st: dict) -> dict:
+    """原始会话记录从哪来（claude-code / codex：程序读的会话文件；agent：agent 自己整理的）和程序整理时的数。"""
+    if not (d / "bundle" / RAW).is_file():
+        return {"raw_session_source": None, "raw_session_filtered": 0, "transcript": None}
+    stats = st.get("transcript") if isinstance(st.get("transcript"), dict) else {}
+    return {"raw_session_source": st.get("raw_session_source") or "agent",
+            "raw_session_filtered": stats.get("filtered", 0), "transcript": stats or None}
 
 
 def _new_id() -> str:
@@ -437,6 +468,7 @@ def _new_id() -> str:
 
 
 def cmd_draft(args) -> dict:
+    _require_enabled()
     if args.category not in CATEGORIES:
         raise CliError("bad_arguments", f"--category 只能是 {' / '.join(CATEGORIES)}", exit=BAD_REQUEST)
     text = _user_text(args)
@@ -446,16 +478,22 @@ def cmd_draft(args) -> dict:
         raise CliError("bad_arguments", "--harness 和 --model 都要写（不确定就写\"不确定\"，不要猜）", exit=BAD_REQUEST)
     session = _read_text(args.session_file, "会话经过", MAX_TEXT)
     raw = _read_text(args.raw_session_file, "原始会话记录", MAX_RAW) if args.raw_session_file else None
+    raw_source, tstats = ("agent" if raw is not None else None), None
+    if raw is None and not args.no_transcript:
+        t = transcript.load(args.harness, TRANSCRIPT_MAX)
+        if t is not None:
+            raw, raw_source, tstats = t.text, t.source, t.stats()
     shots = [_shot(s) for s in args.shot or []]
     if len(shots) > MAX_SHOTS:
         raise CliError("bad_arguments", f"截图最多 {MAX_SHOTS} 张", exit=BAD_REQUEST)
     masks = _masks(args.mask)
+    area = _area(args.area)
 
     fid = _new_id()
     d = root() / fid
     try:
         (d / "bundle").mkdir(parents=True)
-        info = {"schema": SCHEMA, "id": fid, "created_at": common.iso(), "category": args.category, "text": text,
+        info = {"schema": SCHEMA, "id": fid, "created_at": common.iso(), "category": args.category, "area": area, "text": text,
                 "contact": (args.contact or "").strip() or None,
                 "harness": {"name": args.harness.strip(), "version": (args.harness_version or "").strip() or None,
                             "env": harness_env()},
@@ -469,13 +507,17 @@ def cmd_draft(args) -> dict:
             for i, s in enumerate(shots, 1):
                 shutil.copyfile(s, d / "bundle" / SHOT_DIR / f"{i}{s.suffix.lower()}")
         _save_state(d, {"id": fid, "status": "draft", "created_at": info["created_at"], "masks": masks,
-                        "scrubbed": scrub.counts, "not_scrubbed": scrub.skipped})
+                        "scrubbed": scrub.counts, "not_scrubbed": scrub.skipped,
+                        "raw_session_source": raw_source, "transcript": tstats})
     except BaseException:                               # 起草到一半出错：不留半截的草稿
         shutil.rmtree(d, ignore_errors=True)
         raise
     out = summary(d)
     out["hint"] = ("在对话里给用户看要上传什么（用户的话和会话经过贴全文，别的各说一句），用户说可以再 "
                    f"maapilot feedback send {fid} --digest {out['digest']}")
+    if raw_source in (transcript.CLAUDE, transcript.CODEX):
+        out["hint"] += ("。原始会话记录是程序从这次会话的记录文件整理的、默认带上：告诉用户带了它、多大、去掉和隐去了什么，"
+                        "贴出开头一段（feedback show --part raw-session），问要不要去掉")
     return out
 
 
@@ -513,6 +555,8 @@ def cmd_redact(args) -> dict:
     text = _user_text(args)
     if text is not None:
         info["text"] = text
+    if args.area is not None:
+        info["area"] = _area(args.area)
     if "contact" in removed:
         info["contact"] = None
 
@@ -530,6 +574,10 @@ def cmd_redact(args) -> dict:
     for k, v in scrub.counts.items():
         total[k] = total.get(k, 0) + v
     st.update(masks=masks, scrubbed=total, not_scrubbed=scrub.skipped)
+    if "raw-session" in removed:
+        st.update(raw_session_source=None, transcript=None)
+    elif args.raw_session_file:
+        st.update(raw_session_source="agent", transcript=None)
     _save_state(d, st)
     return summary(d)
 
@@ -584,6 +632,7 @@ REDRAFT = "这份草稿发不出去了：maapilot feedback discard 丢掉它，�
 def cmd_send(args) -> dict:
     from maapilot import version
     from maapilot.tools import confirm
+    _require_enabled()
     d = draft_dir(args.id)
     st = _state(d)
     if st.get("status") == "sent":
@@ -600,7 +649,7 @@ def cmd_send(args) -> dict:
                        data={"digest": now})
     age = _age_h(d)
     if age is not None and age > MAX_AGE_H:             # 服务器按编号里的日期拒收，重试多少次都一样
-        raise CliError("draft_expired", f"这份草稿是 {int(age)} 小时前起草的，放太久服务器不收了", exit=BAD_REQUEST,
+        raise CliError("draft_expired", f"这份草稿是 {int(age // 24)} 天前起草的，放太久服务器不收了", exit=BAD_REQUEST,
                        hint=REDRAFT)
     bundle = pack(d)
     if len(bundle) > MAX_BYTES:
@@ -612,6 +661,8 @@ def cmd_send(args) -> dict:
                 "preview": " ".join(str(info.get("text") or "").split())[:PREVIEW_CHARS],    # 给开发者的通知用（脱敏后的原话开头）
                 "sha256": hashlib.sha256(bundle).hexdigest(), "files": [p.relative_to(d / "bundle").as_posix()
                                                                         for p in bundle_files(d)]}
+    if info.get("area"):                                # 没写就不带（旧的服务器不认这个字段）
+        manifest["area"] = info["area"]
     body, ctype = multipart(manifest, bundle)
     url = os.environ.get(URL_ENV) or URL
     headers = {"Content-Type": ctype, "User-Agent": f"maapilot/{manifest['maapilot']}", "X-MaaPilot-Feedback": str(SCHEMA)}
@@ -629,7 +680,7 @@ def cmd_send(args) -> dict:
     data = {"status": status, "server_error": reason}
     if status == 429 and reason == "daily_limit":
         raise CliError("server_full", "反馈服务器今天收满了", exit=FAILED, data=data,
-                       hint="草稿还在，明天再发（两天内有效）；急的话告诉用户去 GitHub 提 issue")
+                       hint="草稿还在，明天再发（起草后四周内有效）；急的话告诉用户去 GitHub 提 issue")
     if status == 429:
         raise CliError("rate_limited", "反馈发得太勤，服务器让等一会儿", exit=FAILED, hint="草稿还在，过几分钟再发", data=data)
     if status == 413:
@@ -763,8 +814,10 @@ def register(sub) -> None:
     p.add_argument("--harness-version")
     p.add_argument("--effort", help="思考强度等设置（知道才写）")
     p.add_argument("--category", default="other", help=" / ".join(CATEGORIES))
+    p.add_argument("--area", help="问题出在哪（agent 判断）：" + " / ".join(AREAS))
     p.add_argument("--contact", help="用户愿意留的联系方式（用户说了才带；原样上传，不脱敏）")
-    p.add_argument("--raw-session-file", help="带工具调用细节的原始会话记录（用户同意才带；agent 自己整理、先脱敏）")
+    p.add_argument("--raw-session-file", help="agent 自己整理的原始会话记录（harness 的会话文件程序读不到时才写；先脱敏）")
+    p.add_argument("--no-transcript", action="store_true", help="不从 harness 的会话文件取原始会话记录")
     p.add_argument("--shot", action="append", help="截图（private/ 下的图片：PNG / JPEG；用户同意才带；可以写几次）")
     p.add_argument("--maa-log", action="store_true", help="带上最近一份 MAA 日志的末尾（用户同意才带）")
     p.add_argument("--mask", action="append", help="另外要隐去的字样（至少两个字；可以写几次）")
@@ -785,6 +838,7 @@ def register(sub) -> None:
     p.add_argument("--text")
     p.add_argument("--session-file")
     p.add_argument("--raw-session-file")
+    p.add_argument("--area", help=" / ".join(AREAS))
     p.set_defaults(func=cmd_redact, command="feedback redact")
 
     p = gs.add_parser("send", help="上传（用户在对话里同意之后）")
