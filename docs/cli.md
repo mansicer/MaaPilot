@@ -1043,9 +1043,9 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
 
 | 命令 | 做什么 |
 |---|---|
-| `feedback draft --text-file <文件> --session-file <文件> --harness <名字> --model <型号> [--category bug\|experience\|idea\|other] [--harness-version V] [--effort E] [--contact C] [--raw-session-file <文件>] [--shot <图片>]… [--maa-log] [--mask <字样>]… [--no-checks]` | 收集、脱敏，存成草稿 `private/feedback/<编号>/`。`--text-file` 是用户的反馈原话（写成文件：原话里有引号、`$` 这些符号也不会被 shell 解释；短而没有特殊符号的可以用 `--text`）。文本文件都要是 UTF-8（别的编码拒绝：脱敏认不出里面的东西），`private/` 下只收 `private/feedback/` 里的。`--mask` 的字样至少两个字。`--contact` 原样上传、不脱敏。起草到一半出错不留半截的草稿。`--session-file` 是 agent 写的会话经过，`--raw-session-file` 是 agent 自己整理的带工具调用细节的原始记录（程序不读 harness 的会话文件）；`--shot` 只收 `private/` 下的图片（PNG / JPEG），最多 4 张；`--maa-log` 带最近一份 maa-cli 日志的最后 200 行。`--raw-session-file`、`--shot`、`--maa-log`、`--contact` 用户同意才带 |
+| `feedback draft --text-file <文件> --session-file <文件> --harness <名字> --model <型号> [--category bug\|experience\|idea\|good\|other] [--area maapilot\|agent\|maa\|game\|unsure] [--harness-version V] [--effort E] [--contact C] [--raw-session-file <文件>] [--shot <图片>]… [--maa-log] [--mask <字样>]… [--no-checks]` | 收集、脱敏，存成草稿 `private/feedback/<编号>/`。`--text-file` 是用户的反馈原话（写成文件：原话里有引号、`$` 这些符号也不会被 shell 解释；短而没有特殊符号的可以用 `--text`）。文本文件都要是 UTF-8（别的编码拒绝：脱敏认不出里面的东西），`private/` 下只收 `private/feedback/` 里的。`--mask` 的字样至少两个字。`--contact` 原样上传、不脱敏。起草到一半出错不留半截的草稿。`--session-file` 是 agent 写的会话经过，`--raw-session-file` 是 agent 自己整理的带工具调用细节的原始记录（程序不读 harness 的会话文件）；`--shot` 只收 `private/` 下的图片（PNG / JPEG），最多 4 张；`--maa-log` 带最近一份 maa-cli 日志的最后 200 行。`--raw-session-file`、`--shot`、`--maa-log`、`--contact` 用户同意才带。`--category`：`bug` 出错了、结果不对；`experience` 能用但不顺手；`idea` 想要的新功能；`good` 表现得好；`other` 以上都不是（默认）。`--area` 是问题出在哪（agent 判断、可以不写）：`maapilot` MaaPilot 本身、`agent` agent 的判断或做法、`maa` MAA、`game` 游戏本身、`unsure` 不确定。日常在跑或没收尾时也能起草（只是不能发） |
 | `feedback show <编号> [--part info\|session\|raw-session\|maa-log] [--offset N]` | 草稿的概况；`--part` 另给那一部分脱敏后的文字（`part: {name, chars, offset, text, more}`，一次 20000 字，`more` 为真就加 `--offset` 接着取） |
-| `feedback redact <编号> [--mask <字样>]… [--remove raw-session\|maa-log\|shots\|contact]… [--text-file <文件>] [--text <新原话>] [--session-file <文件>] [--raw-session-file <文件>]` | 改草稿：再隐去字样（原样匹配，对所有文字生效，记在本机的 `state.json` 里）、去掉某一部分、换掉文字。改完 `digest` 变了 |
+| `feedback redact <编号> [--mask <字样>]… [--remove raw-session\|maa-log\|shots\|contact]… [--text-file <文件>] [--text <新原话>] [--session-file <文件>] [--raw-session-file <文件>] [--area <出在哪>]` | 改草稿：再隐去字样（原样匹配，对所有文字生效，记在本机的 `state.json` 里）、去掉某一部分、换掉文字、改问题出在哪。改完 `digest` 变了 |
 | `feedback send <编号> --digest <digest>` | 上传。`--digest` 是给用户看过的那一版的 |
 | `feedback list` | `{drafts: [{id, status, created_at, sent_at, server_id}]}`；`status` 是 `draft` / `sent` / `broken`（文件坏了，只能 `discard`） |
 | `feedback discard <编号>` | 删掉一份没发的草稿（发过的留着；坏了的也能删） |
@@ -1058,17 +1058,17 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
  "parts": [{"file": "feedback.json", "bytes": 2210}, {"file": "session.md", "bytes": 512, "chars": 180}],
  "includes": {"session": true, "raw_session": false, "maa_log": false, "shots": [], "contact": false,
               "checks": 12, "journal": 40, "last_daily": true},
- "category": "bug", "harness": {"name": "…", "version": null, "env": {…}}, "model": {"name": "…", "effort": null},
+ "category": "bug", "area": "maapilot", "harness": {"name": "…", "version": null, "env": {…}}, "model": {"name": "…", "effort": null},
  "scrubbed": {"路径": 2, "邮箱": 1}, "not_scrubbed": [], "masks": 0,
  "url": "https://maapilot.sicer.top/feedback", "url_is_default": true, "expired": false}
 ```
 
 `not_scrubbed`：这台电脑上已知、但只有一个字所以没法换的值是哪几类（如 `["账号"]`：一个字的昵称）；不为空时 agent 自己把那个字从文字里改掉。
-`url_is_default` 为假：上传地址被环境变量改过，要告诉用户发到哪里。`expired` 为真：草稿起草超过 48 小时，服务器不收了，要重新起草。
+`url_is_default` 为假：上传地址被环境变量改过，要告诉用户发到哪里。`expired` 为真：草稿起草超过 28 天，服务器不收了，要重新起草。
 
 要上传的内容就是 `bundle/` 里程序自己放进去的那几种文件（别的文件不算、不上传）：
 
-- `feedback.json`：`{schema, id, created_at, category, text, contact, harness: {name, version, env}, model: {name, effort}, auto}`。
+- `feedback.json`：`{schema, id, created_at, category, area, text, contact, harness: {name, version, env}, model: {name, effort}, auto}`。
   `harness.env` 是环境变量里说明在哪个 harness 里的那些（`CLAUDE*`、`CODEX*`…）：`names` 只有名字，`values` 只有值不是个人信息的几个（入口、版本、思考强度）。
   `auto` 是程序收集的：`environment`（MaaPilot 版本和提交、系统、架构、Python、`setup_done`、`server`）、
   `checks`（`doctor --offline` 各项的 `name / ok / required / detail`，加上 maa-cli 和 MaaCore 版本）、
@@ -1095,14 +1095,15 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
 | error.code | 退出码 | 什么情况 |
 |---|---|---|
 | `draft_changed` | 2 | `--digest` 和草稿现在的内容对不上（给用户看过之后改过）。没有发；`data.digest` 是现在的，重新给用户看 |
-| `draft_expired` | 2 | 草稿起草超过 48 小时：服务器按编号里的日期不收了。丢掉，用同样的内容重新起草，给用户看过再发 |
+| `draft_expired` | 2 | 草稿起草超过 28 天：服务器按编号里的日期不收了。丢掉，用同样的内容重新起草，给用户看过再发 |
 | `rejected` | 2 | 服务器看过、明确不收（4xx，`data.server_error` 是它的原因，如 `bad_id`、`id_taken`）：原样重发没用，丢掉重新起草 |
 | `too_big` | 2 | 包超过 5 MB（或服务器回 413）。去掉截图或原始会话记录 |
 | `too_long` / `bad_file` | 2 | 文字太长（原话、会话经过 20 万字，原始记录 300 万字）；文件读不了、是空的、不是 UTF-8 文本、是 `private/` 下别的文件；截图不在 `private/` 下 |
-| `bad_arguments` | 2 | 参数不对：类别不认识、原话没给或 `--text` 和 `--text-file` 都给了、`--harness` / `--model` 是空的、截图超过 4 张、`--mask` 不到两个字、`--part` / `--remove` 不认识、`--remove raw-session` 和 `--raw-session-file` 一起给 |
+| `bad_arguments` | 2 | 参数不对：类别、`--area` 不认识、原话没给或 `--text` 和 `--text-file` 都给了、`--harness` / `--model` 是空的、截图超过 4 张、`--mask` 不到两个字、`--part` / `--remove` 不认识、`--remove raw-session` 和 `--raw-session-file` 一起给 |
 | `bad_draft` | 2 | 草稿的文件坏了（状态文件或 `feedback.json` 读不了）：`discard` 后重新起草 |
 | `no_draft` / `bad_id` / `no_part` / `already_sent` | 2 | 没有这份草稿、编号不对、草稿里没有这一部分、已经发过 |
-| `needs_user` | 3 | 日常在跑或没收尾：不发，草稿留着 |
+| `needs_user` | 3 | 日常在跑或没收尾：不发，草稿留着（起草不受影响） |
+| `feedback_disabled` | 3 | 用户在 `config.yaml` 里关掉了反馈（`feedback.enabled: false`）：`draft`、`send` 都拒绝，什么都没做；agent 不再提反馈 |
 | `network` / `upload_failed` / `rate_limited` / `server_full` | 1 | 连不上或连接中断；服务器出错，或者收到的不是服务器的回复（要登录的 Wi-Fi、代理返回的网页：不算发出去了）；同一个 IP 发得太勤（过几分钟）；服务器当天收满了（明天）。草稿还在，稍后原样再发 |
 
 ## memory —— 用户偏好（不碰模拟器）
@@ -1184,6 +1185,7 @@ private/
 | `daily.params.<任务>` | 覆盖该项的 MAA 参数 | `{}` |
 | `daily.agent_timeout_min` / `daily.recovery_timeout_min` | v0.1 给无头 agent 的时限，不用了：写了就忽略 | 无 |
 | `daily.task_timeout_min` | 一个 MAA 日常项最长跑多久（分钟） | `90` |
+| `feedback.enabled` | 反馈开着没有：`false` 关掉（`feedback draft / send` 退出码 3 `feedback_disabled`，agent 不再提反馈）。只能写 `true` / `false`，写成别的（或 `feedback` 下写了别的键）读配置时退出码 2（`invalid_config`） | `true` |
 | `game.accept_terms` | 游戏更新后弹出《用户协议》《隐私政策》更新时 agent 能不能直接点同意：`null` 还没问过（每次问用户）、`true` 直接点、`false` 每次问；别的值当 `null`（`game version` 的 `accept_terms`） | `null` |
 
 企鹅物流的服务器代码由 `server` 推出（Official/Bilibili → CN）；商店兑换的规则 B 服用官服那份（`maapilot/knowledge/shops.py` 的 `SAME_AS`）。

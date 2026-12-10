@@ -19,6 +19,7 @@ DEFAULTS = {
     "daily": {"tasks": ["startup", "recruit", "infrast", "mall", "annihilation", "award"],
               "default_stage": "1-7", "params": {}, "task_timeout_min": 90},
     "game": {"accept_terms": None},
+    "feedback": {"enabled": True},
 }
 
 # v0.1 的设置（定时叫起无头 agent、系统定时的开关）：写了就忽略，doctor 的 agent_config 提示可以删
@@ -46,6 +47,7 @@ def load(path: Path | None = None) -> dict:
         raise CliError("invalid_config", "config.yaml 顶层应是映射", exit=BAD_REQUEST)
     cfg = _merge(DEFAULTS, raw)
     check_server(cfg.get("server"))
+    check_feedback(raw.get("feedback"))
     return cfg
 
 
@@ -153,3 +155,21 @@ def accept_terms(cfg: dict | None = None) -> bool | None:
     cfg = cfg if cfg is not None else load_or_defaults()
     v = (cfg.get("game") or {}).get("accept_terms") if isinstance(cfg.get("game"), dict) else None
     return v if isinstance(v, bool) else None
+
+
+def check_feedback(v) -> None:
+    """config.yaml 的 feedback：没写、或 `{enabled: true/false}`；别的写法 → CliError(BAD_REQUEST)。"""
+    if v is None:
+        return
+    if not isinstance(v, dict) or not isinstance(v.get("enabled", True), bool) or set(v) - {"enabled"}:
+        raise CliError("invalid_config", f"config.yaml 的 feedback 写的是 {v!r}，只能是 {{enabled: true}} 或 {{enabled: false}}",
+                       hint="改成 feedback: { enabled: false }（关掉反馈）或删掉这一项", exit=BAD_REQUEST)
+
+
+def feedback_enabled() -> bool:
+    """feedback.enabled：用户关掉了反馈 → False（`feedback draft / send` 拒绝，agent 不再提反馈）。
+    只看这一项（配置别处写错不影响它）；没有配置文件、没写 → True。这一项写错 → CliError(BAD_REQUEST)。"""
+    d = raw()
+    v = d.get("feedback") if d else None
+    check_feedback(v)
+    return v is None or v.get("enabled", True) is not False
