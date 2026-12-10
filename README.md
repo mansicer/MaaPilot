@@ -25,6 +25,10 @@ LLM 接管的明日方舟全流程自动化 Agent，定时日常到特殊需求�
 
 https://github.com/user-attachments/assets/d309322a-e263-4ddf-a098-02634295295e
 
+> [!IMPORTANT]
+> 发现了 bug，或者有想要支持的功能？调用 skill `maapilot-feedback`，或者在对话里跟 Agent 说"我想反馈问题/建议"即可。
+> Agent 会整理好上下文，经过同意后将内容发给开发者。我们会根据收到的反馈来迭代开发。
+
 ## 下载与安装
 
 你需要：
