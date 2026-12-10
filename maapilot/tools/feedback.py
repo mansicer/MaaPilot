@@ -429,7 +429,7 @@ def summary(d: Path) -> dict:
 def _raw_source(d: Path, st: dict) -> dict:
     """原始会话记录从哪来（claude-code / codex：程序读的会话文件；agent：agent 自己整理的）和程序整理时的数。"""
     if not (d / "bundle" / RAW).is_file():
-        return {"raw_session_source": None, "raw_session_filtered": 0}
+        return {"raw_session_source": None, "raw_session_filtered": 0, "transcript": None}
     stats = st.get("transcript") if isinstance(st.get("transcript"), dict) else {}
     return {"raw_session_source": st.get("raw_session_source") or "agent",
             "raw_session_filtered": stats.get("filtered", 0), "transcript": stats or None}

@@ -1077,7 +1077,8 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
   别的 harness、找不到、读不了：不带，也不报错。
 - 整理成的文字：用户的话、agent 的回复、每次工具调用（名字和参数）、工具输出（超过 4000 字的留头尾）。
   不带：系统提示、思考过程、harness 塞进来的提醒和钩子输出、压缩时生成的摘要、子 agent 的内部记录。
-  参数里提到 `private/memory/`、`private/goals.md`、`private/config.yaml`、`private/skland*` 的调用：输出换成一行"（读了 <文件>，内容未附）"，参数只留路径和命令的第一行。
+  参数里提到 `private/memory/`、`private/goals.md`、`private/goals-done.md`、`private/config.yaml`、`private/skland*` 的调用，`maapilot goals …`、`maapilot memory …`，
+  以及搜索结果里有这些文件的行（"文件:内容"）的：输出换成一行"（读了 <文件>，内容未附）"，参数只留路径和命令的第一行。启动检查输出里用户偏好的目录（`memory.index`）换成一句"内容未附"。
   整份最多 100 万字，超过的留开头一成和最近的部分。之后和别的文字一样过一遍脱敏。
 
 要上传的内容就是 `bundle/` 里程序自己放进去的那几种文件（别的文件不算、不上传）：

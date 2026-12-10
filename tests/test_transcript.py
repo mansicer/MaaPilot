@@ -147,6 +147,32 @@ def test_codex_transcript(tmp_path, monkeypatch):
     assert t.filtered == 2 and t.messages == 2
 
 
+def test_goals_and_memory_seen_without_their_file_name(tmp_path, monkeypatch):
+    """输出的是偏好、目标内容、参数里却没写文件名的调用：maapilot goals / memory、搜索结果、启动检查里偏好的目录。"""
+    def call(i, name, args, out):
+        return [{"type": "assistant", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": f"g{i}", "name": name, "input": args}]}},
+                {"type": "user", "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": f"g{i}", "content": out}]}}]
+    rows = [{"type": "user", "message": {"role": "user", "content": "看看"}, "origin": {"kind": "human"}},
+            *call(1, "Bash", {"command": ".venv/bin/maapilot goals list"}, '{"goals": [{"said": "目标原话甲"}]}'),
+            *call(2, "Bash", {"command": "maapilot memory import"}, '{"index": ["偏好目录乙"]}'),
+            *call(3, "Grep", {"pattern": "理智", "path": "."}, "private/memory/sanity.md:2:偏好原文丙\ndocs/a.md:3:理智"),
+            *call(4, "Bash", {"command": "cat private/goals-done.md"}, "做完的目标丁"),
+            *call(5, "Bash", {"command": "maapilot doctor --brief"},
+                  '{"memory": {"dir": "private/memory", "index": ["- [汇报](report.md) — 偏好目录戊"], "importable": null},'
+                  ' "next": null}'),
+            *call(6, "Bash", {"command": "maapilot doctor"}, "adb 连不上")]
+    write_claude(tmp_path, monkeypatch, rows)
+    t = transcript.load("Claude Code")
+    assert t is not None
+    for gone in ("目标原话甲", "偏好目录乙", "偏好原文丙", "做完的目标丁", "偏好目录戊"):
+        assert gone not in t.text, gone
+    assert "（读了 private/goals.md，内容未附）" in t.text and "（读了 private/memory/sanity.md，内容未附）" in t.text
+    assert '"next": null' in t.text and "adb 连不上" in t.text      # 启动检查别的部分、别的命令照常带
+    assert t.filtered == 4
+
+
 def test_reverted_codex_rollout_name_is_found(tmp_path, monkeypatch):
     f = write_codex(tmp_path, monkeypatch)
     f.rename(f.with_name(f"rollout-2026-12-10T23-10-00-{TID}_019a1111-0000-0000-0000-000000000000.jsonl"))

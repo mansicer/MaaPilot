@@ -30,7 +30,13 @@ HEAD_SHARE = 0.1                          # 整份太长时开头留一成，其
 
 _ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{7,63}")
 # 用户偏好、目标、配置、森空岛：读写它们的调用不带内容
-PROTECTED = re.compile(r"private[\\/]+(?:memory(?:[\\/]+[^\s\"'`\\/|;&<>]+)?|goals\.md|config\.yaml|skland[\w.-]*)")
+PROTECTED = re.compile(r"private[\\/]+(?:memory(?:[\\/]+[^\s\"'`\\/|;&<>:]+)?|goals(?:-done)?\.md|config\.yaml|skland[\w.-]*)")
+# 输出的就是偏好、目标内容的 maapilot 命令（goals list / add / update……、memory import）：参数里没写文件名，也当读了那个文件
+_PROTECTED_CMD = re.compile(r"maapilot(?:\.exe)?['\"]?\s+(goals|memory)\b")
+# 搜索结果里一行行的"文件:内容"（Grep、rg、grep -r 搜到了偏好、目标文件）
+_PROTECTED_LINE = re.compile(r"(?m)^\s*(?:\S*[\\/])?(" + PROTECTED.pattern + r")(?::|-\d+-)")
+# 启动检查（doctor --brief）里用户偏好的目录行：{"dir": "private/memory", "index": [...]}
+_MEMORY_INDEX = re.compile(r'("index"\s*:\s*)\[\s*(?:"(?:[^"\\]|\\.)*"\s*,?\s*)*\]')
 # 涉及上面那些文件的调用：参数里只留这几样（路径、命令），别的（写进去的内容）不带
 _KEEP_ARGS = ("file_path", "path", "notebook_path", "pattern", "glob", "command", "cmd", "workdir", "description")
 _REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>\s*", re.S)
@@ -146,8 +152,25 @@ def _when(ts) -> str:
 
 
 def _protected(value) -> str | None:
-    m = PROTECTED.search(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
-    return m.group(0).replace("\\", "/") if m else None
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    m = PROTECTED.search(text)
+    if m:
+        return m.group(0).replace("\\", "/")
+    cmd = [value.get(k) for k in ("command", "cmd")] if isinstance(value, dict) else []
+    c = _PROTECTED_CMD.search(" ".join(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for v in cmd if v))
+    if c:
+        return "private/goals.md" if c.group(1) == "goals" else "private/memory"
+    return None
+
+
+def _protected_output(text: str) -> tuple[str, str | None]:
+    """参数里没提到、输出里却是偏好、目标内容的：搜索结果里有这些文件的行 → 整个不带；启动检查里偏好的目录行 → 换掉。"""
+    m = _PROTECTED_LINE.search(text)
+    if m:
+        return text, m.group(1).replace("\\", "/")
+    if "private/memory" in text:
+        text = _MEMORY_INDEX.sub(r'\1"（用户偏好的目录，内容未附）"', text)
+    return text, None
 
 
 class _Writer:
@@ -182,6 +205,8 @@ class _Writer:
 
     def result(self, cid: str | None, text: str, error: bool = False) -> None:
         hit = self.calls.get(cid or "")
+        if not hit:
+            text, hit = _protected_output(text)
         if hit:
             text = f"（读了 {hit}，内容未附）"
             self.t.filtered += 1
