@@ -1077,8 +1077,9 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
   别的 harness、找不到、读不了：不带，也不报错。
 - 整理成的文字：用户的话、agent 的回复、每次工具调用（名字和参数）、工具输出（超过 4000 字的留头尾）。
   不带：系统提示、思考过程、harness 塞进来的提醒和钩子输出、压缩时生成的摘要、子 agent 的内部记录。
-  参数里提到 `private/memory/`、`private/goals.md`、`private/goals-done.md`、`private/config.yaml`、`private/skland*` 的调用，`maapilot goals …`、`maapilot memory …`，
-  以及搜索结果里有这些文件的行（"文件:内容"）的：输出换成一行"（读了 <文件>，内容未附）"，参数只留路径和命令的第一行。启动检查输出里用户偏好的目录（`memory.index`）换成一句"内容未附"。
+  参数里提到 `private/memory/`、`private/goals.md`、`private/goals-done.md`、`private/config.yaml`、`private/skland*`、`private/state/box.json`、`private/state/depot.json` 的调用，
+  `maapilot goals …`、`maapilot memory …`、`maapilot state box`、`maapilot state depot`，以及搜索结果里有这些文件的行（"文件:内容"）的：
+  输出换成一行"（读了 <文件>，内容未附）"，参数只留路径、命令的第一行和不带内容的选项（开关、数字、搜索的输出方式）。读单个干员的 `state op` 照常带。启动检查输出里用户偏好的目录（`memory.index`）换成一句"内容未附"。
   整份最多 100 万字，超过的留开头一成和最近的部分。之后和别的文字一样过一遍脱敏。
 
 要上传的内容就是 `bundle/` 里程序自己放进去的那几种文件（别的文件不算、不上传）：
@@ -1095,7 +1096,8 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
 
 **脱敏**（`maapilot/tools/scrub.py`，对 `bundle/` 里的文字；`feedback.json` 里只过文字内容——原话、harness、模型、程序收集的——编号、类别、时间和联系方式原样）：
 - 按这台电脑上的真实值换：项目文件夹 → `<项目>`、家目录 → `<家目录>`（连同正反斜杠、JSON 转义、Git Bash 的 `/c/…`、WSL 的 `/mnt/c/…` 几种写法，不分大小写）、
-  系统用户名 → `<用户>`（整词、不分大小写；后面跟着 `.top` `.com` 这类后缀的当域名不动）、`emulator.address` → `<模拟器地址>`、
+  系统用户名、git 配置的用户名（`user.name`）→ `<用户>`（整词、不分大小写，`-` 也算词的边界：`C--Users-<用户>-…`、`pytest-of-<用户>` 里的也换；
+  后面跟着 `.top` `.com` 这类后缀的当域名不动；git 用户名就是 MaaPilot 仓库的主人名时，仓库地址 `<主人>/MaaPilot` 里的不动）、`emulator.address` → `<模拟器地址>`、
   森空岛的 uid / 昵称 → `<UID>` / `<昵称>`（昵称带 `#数字` 的，前半截也换）、`--mask` 指定的 → `<已隐去>`。
   两个字起就换（非 ASCII 的另加 `\uXXXX` 转义的写法）；不到 4 个字符的纯 ASCII 字样按整词；一个字的换不了，记进 `not_scrubbed`。
 - 按形状换：邮箱（先于上面那些，免得用户名先被换掉只剩域名）、手机号、IPv4 和 MAC 地址（前面是字母的四段数字当版本号不动）、

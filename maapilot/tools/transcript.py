@@ -29,10 +29,12 @@ TEXT_LIMIT = 20_000                       # 一条消息最多留这么多字
 HEAD_SHARE = 0.1                          # 整份太长时开头留一成，其余留最近的
 
 _ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{7,63}")
-# 用户偏好、目标、配置、森空岛：读写它们的调用不带内容
-PROTECTED = re.compile(r"private[\\/]+(?:memory(?:[\\/]+[^\s\"'`\\/|;&<>:]+)?|goals(?:-done)?\.md|config\.yaml|skland[\w.-]*)")
-# 输出的就是偏好、目标内容的 maapilot 命令（goals list / add / update……、memory import）：参数里没写文件名，也当读了那个文件
-_PROTECTED_CMD = re.compile(r"maapilot(?:\.exe)?['\"]?\s+(goals|memory)\b")
+# 用户偏好、目标、配置、森空岛、账号的干员和仓库：读写它们的调用不带内容
+PROTECTED = re.compile(r"private[\\/]+(?:memory(?:[\\/]+[^\s\"'`\\/|;&<>:]+)?|goals(?:-done)?\.md|config\.yaml|skland[\w.-]*"
+                       r"|state[\\/]+(?:box|depot)\.json)")
+# 输出的就是这些内容的 maapilot 命令（goals list / add……、memory import、state box / depot）：参数里没写文件名，也当读了那个文件
+_PROTECTED_CMD = re.compile(r"maapilot(?:\.exe)?['\"]?\s+(goals|memory|state\s+(?:box|depot))\b")
+_CMD_FILE = {"goals": "private/goals.md", "memory": "private/memory"}
 # 搜索结果里一行行的"文件:内容"（Grep、rg、grep -r 搜到了偏好、目标文件）
 _PROTECTED_LINE = re.compile(r"(?m)^\s*(?:\S*[\\/])?(" + PROTECTED.pattern + r")(?::|-\d+-)")
 # 启动检查（doctor --brief）里用户偏好的目录行：{"dir": "private/memory", "index": [...]}
@@ -155,19 +157,30 @@ def _protected(value) -> str | None:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     m = PROTECTED.search(text)
     if m:
-        return m.group(0).replace("\\", "/")
+        return _slash(m.group(0))
     cmd = [value.get(k) for k in ("command", "cmd")] if isinstance(value, dict) else []
     c = _PROTECTED_CMD.search(" ".join(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for v in cmd if v))
     if c:
-        return "private/goals.md" if c.group(1) == "goals" else "private/memory"
+        word = c.group(1)
+        return _CMD_FILE.get(word) or f"private/state/{word.split()[-1]}.json"
     return None
+
+
+def _slash(path: str) -> str:
+    """路径里的分隔符统一成一个 "/"（JSON 里转义过的反斜杠是两个字符）。"""
+    return re.sub(r"[\\/]+", "/", path)
+
+
+def _keep_arg(key: str, value) -> bool:
+    """涉及受保护文件的调用里，这个参数能不能留：路径、命令，和不带内容的选项（开关、数字、搜索的输出方式）。"""
+    return key in _KEEP_ARGS or value is None or isinstance(value, (bool, int, float)) or key == "output_mode"
 
 
 def _protected_output(text: str) -> tuple[str, str | None]:
     """参数里没提到、输出里却是偏好、目标内容的：搜索结果里有这些文件的行 → 整个不带；启动检查里偏好的目录行 → 换掉。"""
     m = _PROTECTED_LINE.search(text)
     if m:
-        return text, m.group(1).replace("\\", "/")
+        return text, _slash(m.group(1))
     if "private/memory" in text:
         text = _MEMORY_INDEX.sub(r'\1"（用户偏好的目录，内容未附）"', text)
     return text, None
@@ -194,7 +207,7 @@ class _Writer:
             self.calls[cid] = hit
         if hit:
             if isinstance(args, dict):
-                args = {k: (_first_line(v) if k in ("command", "cmd") else v) if k in _KEEP_ARGS else "（未附）"
+                args = {k: (_first_line(v) if k in ("command", "cmd") else v) if _keep_arg(k, v) else "（未附）"
                         for k, v in args.items()}
             else:
                 args = f"（涉及 {hit}，内容未附）"

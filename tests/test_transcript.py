@@ -173,6 +173,43 @@ def test_goals_and_memory_seen_without_their_file_name(tmp_path, monkeypatch):
     assert t.filtered == 4
 
 
+def test_account_dumps_slashes_and_option_args(tmp_path, monkeypatch):
+    """干员、仓库的整份数据不带；占位句里的路径只有一个斜杠；受保护调用里不带内容的选项照常显示。"""
+    def call(i, name, args, out):
+        return [{"type": "assistant", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": f"a{i}", "name": name, "input": args}]}},
+                {"type": "user", "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": f"a{i}", "content": out}]}}]
+    rows = [{"type": "user", "message": {"role": "user", "content": "看看"}, "origin": {"kind": "human"}},
+            *call(1, "Read", {"file_path": "C:\\\\proj\\\\private\\\\state\\\\box.json"}, '{"干员甲": {"elite": 2}}'),
+            *call(2, "Bash", {"command": "maapilot state depot"}, '{"龙门币": 1234567}'),
+            *call(3, "Grep", {"pattern": "server", "path": "private\\\\config.yaml", "output_mode": "content",
+                              "-i": True, "head_limit": 5}, "server: Official"),
+            *call(4, "Bash", {"command": "maapilot state op 遥"}, "遥 精2 60级")]
+    write_claude(tmp_path, monkeypatch, rows)
+    t = transcript.load("Claude Code")
+    assert t is not None
+    for gone in ("干员甲", "1234567", "server: Official"):
+        assert gone not in t.text, gone
+    assert "（读了 private/state/box.json，内容未附）" in t.text and "（读了 private/state/depot.json，内容未附）" in t.text
+    assert "（读了 private/config.yaml，内容未附）" in t.text and "private//" not in t.text
+    assert '"output_mode": "content"' in t.text and '"-i": true' in t.text and '"head_limit": 5' in t.text
+    assert "遥 精2 60级" in t.text                                  # 读单个干员的命令照常带（排查要用）
+    assert t.filtered == 3
+
+
+def test_username_inside_hyphenated_names_and_git_user():
+    """用户名夹在 "-" 中间（Claude 的会话文件夹名、pytest-of-<用户名>）也换掉；git 用户名换掉，但仓库地址里的主人名留着。"""
+    owner = scrub._repo()[0]
+    s = scrub.Scrubber(known=[("bob", "<用户>", scrub.USERNAME), ("Zhang San", "<用户>", scrub.GIT_USER),
+                              (owner, "<用户>", scrub.GIT_USER)])
+    out = s.apply(f"C--Users-bob-MaaPilot；pytest-of-bob；Author: Zhang San；by {owner}；"
+                  f"https://github.com/{owner}/MaaPilot.git；{owner}/MaaPilot#61；bobby 不动")
+    assert "-bob-" not in out and "pytest-of-bob" not in out and "C--Users-<用户>-MaaPilot" in out
+    assert "Zhang San" not in out and f"by {owner}" not in out
+    assert f"github.com/{owner}/MaaPilot.git" in out and f"{owner}/MaaPilot#61" in out and "bobby" in out
+
+
 def test_reverted_codex_rollout_name_is_found(tmp_path, monkeypatch):
     f = write_codex(tmp_path, monkeypatch)
     f.rename(f.with_name(f"rollout-2026-12-10T23-10-00-{TID}_019a1111-0000-0000-0000-000000000000.jsonl"))
