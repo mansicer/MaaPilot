@@ -47,6 +47,7 @@ def hit(text="流星", box=(1201, 671, 40, 24)):
 def fake(monkeypatch):
     monkeypatch.setattr(oplist, "LIST_GRACE", 0)
     monkeypatch.setattr(oplist, "OPEN_TIMEOUT", 1)
+    monkeypatch.setattr(oplist, "BACK_TIMEOUT", 0)
     monkeypatch.setattr(oplist.time, "sleep", lambda s: None)
     monkeypatch.setattr(oplist, "settle", lambda g: g.screencap())
     monkeypatch.setattr(oplist, "_names_on_screen", lambda g, img=None: [hit()] if g.screen == "list" else [])
@@ -103,6 +104,19 @@ def test_wrong_operator_goes_back(fake):
         oplist._open_card(g, "流星", hit())
     assert e.value.opened == "白金" and e.value.error_code == "wrong_operator"
     assert g.backs == 1 and g.screen == "list" and e.value.shot == "open_operator_wrong"
+    assert e.value.back_ok is True
+
+
+def test_wrong_operator_back_not_confirmed(fake):
+    """按了返回却没回到列表（还在干员页）：不盲按第二下，标记 back_ok=False，提示如实说。"""
+    g = fake([("page", "白金")])
+    g.back = lambda delay=0: setattr(g, "backs", g.backs + 1)      # 这一下返回没生效
+    with pytest.raises(oplist.WrongOperator) as e:
+        oplist._open_card(g, "流星", hit())
+    assert g.backs == 1 and e.value.back_ok is False
+    from maapilot.flows._common import _shortcut_hint
+    hint = _shortcut_hint("wrong_operator", e.value)
+    assert "没能确认已经退回干员列表" in hint and "已经退回干员列表、" not in hint
 
 
 def test_unreadable_name_is_not_accepted(fake):

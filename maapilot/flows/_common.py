@@ -73,10 +73,14 @@ class Progress:
 def _shortcut_hint(code: str, e: BaseException) -> str:
     """快捷操作失败时给 agent 的下一步。核对不了（名字读不出）和开错 / 选错分开说：读不出时可能其实是对的。"""
     if code == "wrong_operator":
+        what = ("干员页上的名字没读出来，核对不了是不是这位" if getattr(e, "opened", None) is None
+                else "打开的不是这位干员")
+        if getattr(e, "back_ok", None) is False:     # 按了返回但没看到干员列表
+            return (f"{what}；按了返回，但没能确认已经退回干员列表，什么都没点："
+                    "先 screen shot 看停在哪，回到干员列表再找这位干员")
         if getattr(e, "opened", None) is None:
-            return ("干员页上的名字没读出来，核对不了是不是这位，已经退回干员列表、什么都没点："
-                    "看 shot，在界面上自己找到这位干员、确认是他再做")
-        return "打开的不是这位干员，已经退回干员列表、什么都没点：看 shot，在界面上自己找到这位干员再做"
+            return f"{what}，已经退回干员列表、什么都没点：看 shot，在界面上自己找到这位干员、确认是他再做"
+        return f"{what}，已经退回干员列表、什么都没点：看 shot，在界面上自己找到这位干员再做"
     if code == "wrong_formula":
         if getattr(e, "selected", None) is None:
             return ("加工站正中的成品名没读出来，核对不了选中的是不是这个配方，还没点开始加工、什么都没花："
@@ -118,7 +122,7 @@ def run_shortcut(command: str, args: dict, shot_name: str, body, *, needs_game: 
                         shot = None
                 data = {"stage": pr.stage, "shot": rel(shot), "done": pr.done or None}
                 for k in ("reached", "made", "pending", "switched", "restored", "original", "original_count",
-                          "balance", "opened", "selected"):
+                          "balance", "opened", "selected", "back_ok"):
                     if getattr(e, k, None) is not None:
                         data[k] = getattr(e, k)
                 code = getattr(e, "error_code", None) or "shortcut_failed"

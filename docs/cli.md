@@ -502,7 +502,7 @@ token 不出现在任何输出、日志、报错里；Claude Code 里 agent 读�
 |---|---|---|
 | `state depot` | MAA 仓库识别（Depot），自动从首页进仓库 | `private/state/depot.json` |
 | `state box` | MAA 干员识别（OperBox）：精英化、等级、稀有度、潜能 | `private/state/box.json` |
-| `state op <干员>` | 进这名干员的干员页读精英化、等级、技能等级（MaaFramework，只读，约一分钟；不改 `box.json`，记成现场练度，见「goals」）。专精、模组读不了（`unread` 列出没读到的）。点开后核对干员页上的名字，不是这位就退回列表、报 `wrong_operator`（同 `op upgrade`） | `live.json` |
+| `state op <干员>` | 进这名干员的干员页读精英化、等级、技能等级（MaaFramework，只读，约一分钟；不改 `box.json`，记成现场练度，见「goals」）。专精、模组读不了（`unread` 列出没读到的）。点开后核对干员页上的名字，不是这位就按返回、报 `wrong_operator`（同 `op upgrade`） | `live.json` |
 | `state skland [--op <名>…]` | 从森空岛读（**不碰模拟器、不拿锁**，要先接森空岛，见「skland」）：每名干员的精英化、等级、稀有度、潜能，**加上**技能等级、各技能专精、模组（等级、装没装）；顺手更新理智 | `box.json`（`source: "skland"`）、`sanity.json` |
 | `state sanity` | 接了森空岛就从森空岛读（准、几秒、**不碰模拟器、不拿锁**，`source: "skland"`）；没接或读不到（`skland_error`）才回首页 OCR 右上角的理智（大号的当前值 + 下面的"理智/上限"，`source: "ocr"`）。OCR 读数比上一份快照推出来的（6 分钟 1 点）少 20 以上时带 `suspect: true`、`estimate`（推算值）、`shot`（首页截图）和 `hint`：首页数字上压着图标，真机读错过（130 → 29、114 → 4）；用户自己打过关时读数低也正常，以截图为准 | `private/state/sanity.json` |
 | `state show [depot\|box\|sanity] [--item <名>…] [--op <名>…]` | 读快照，不碰模拟器；不写种类时给三样里有的 | — |
@@ -717,7 +717,7 @@ MaaCore 跑完任务、回报完结果之后才异常退出的（v6.23 在 macOS
 | error.code | 退出码 | 什么情况 |
 |---|---|---|
 | `shortcut_failed` | 1 | 脚本出错、没到目标练度、认不出专精确认框；确认框里的材料数没认全（`status: costs unreadable`，`shot` 是确认框截图，不报缺材料） |
-| `wrong_operator` | 1 | `op upgrade` / `state op`：点开的干员页左下角写的不是这位干员（`data.opened` 是认出来的那位，名字读不出为 `null`）。已经退回干员列表、什么都没点；`shot` 是开错的那一页 |
+| `wrong_operator` | 1 | `op upgrade` / `state op`：点开的干员页左下角写的不是这位干员（`data.opened` 是认出来的那位，名字读不出为 `null`）。按了返回、什么都没点：`data.back_ok` 为 `true` 是看到已经回到干员列表，`false` 是没能确认（还停在干员页或退到了别处，不再盲按返回，先截图看停在哪）；`shot` 是开错的那一页 |
 | `wrong_formula` | 1 | `craft`（加工站）：选中的配方不是要合的（`data.selected` 是认出来的那个，读不出为 `null`），重选一次还不对。还没点开始加工、什么都没花；`shot` 是选错时的加工站 |
 | `training_busy` | 1 | `op mastery` / `op progress`：训练室正在练别的 |
 | `short_materials` | 1 | `op mastery`：材料不够、合成也补不上（`data.short`）；`op progress`：`ResourceInsufficient` / `ChipNotCraftable` / `FormulaLocked` |

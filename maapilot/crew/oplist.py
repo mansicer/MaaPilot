@@ -39,6 +39,7 @@ PAGE_DRAG = (1120, 320, 400)
 OP_PAGE = (r"精英化", (900, 230, 200, 60))
 LIST_MARK = (r"等级", (820, 20, 120, 40))           # 列表右上角的排序标签
 OPEN_TIMEOUT, LIST_GRACE, TAP_TRIES = 8.0, 4.0, 3
+BACK_TIMEOUT = 3.0                                 # 开错了按返回后，等这么久看有没有回到列表
 # 干员页左下角：英文代号 + 中文大字。原样读一遍，再按 RGB 最小值二值化读几遍（白字），中英文都认、投票
 PAGE_NAME_ROI = (0, 440, 460, 160)        # 长名字（斩业星熊、Hoshiguma the Breacher）到 x≈410
 PAGE_NAME_READS = (None, 180, 210, 235)
@@ -48,9 +49,11 @@ _TUTORIAL = [o for o in overlays.KNOWN if o.name == "profile_tutorial"]
 
 
 class WrongOperator(LookupError):
-    """打开的干员页不是要的人（opened：认出来的是谁；None = 名字读不出，核对不了）。已经退回列表。"""
+    """打开的干员页不是要的人（opened：认出来的是谁；None = 名字读不出，核对不了）。按过返回：
+    back_ok 为真 = 看到已经回到干员列表；假 = 没能确认（还停在干员页或退到了别处，不再盲按返回）。"""
     error_code = "wrong_operator"
     shot = None                                          # 开错的那一页的截图（run_shortcut 放进 data.shot）
+    back_ok: bool | None = None
 
     def __init__(self, name: str, opened: str | None):
         self.name, self.opened = name, opened
@@ -263,6 +266,17 @@ def _wait_opened(g: Game) -> str | None:
     return None
 
 
+def _back_on_list(g: Game) -> bool:
+    """按了返回之后：BACK_TIMEOUT 秒内看到干员列表 → True；一直没看到（还在干员页、退到了别处）→ False。"""
+    t0 = time.monotonic()
+    while True:
+        if _list_visible(g, g.screencap()):
+            return True
+        if time.monotonic() - t0 >= BACK_TIMEOUT:
+            return False
+        time.sleep(0.3)
+
+
 def _open_card(g: Game, name: str, hit: OcrHit) -> None:
     """点开 hit 这张卡，等干员页出来、核对是 name。没点开就重认重点（最多 TAP_TRIES 次）。"""
     for _ in range(TAP_TRIES):
@@ -278,6 +292,7 @@ def _open_card(g: Game, name: str, hit: OcrHit) -> None:
             err = WrongOperator(name, opened)
             err.shot = g.save("open_operator_wrong")       # 开错的那一页（退回列表之前）
             g.back()
+            err.back_ok = _back_on_list(g)                 # 返回生效了没有：看一眼是不是干员列表，不盲按第二下
             raise err
         if state != "list":
             break
