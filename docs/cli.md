@@ -64,6 +64,7 @@
 | `memory tidied` / `memory import` | 否 | 放行 |
 | `feedback draft / show / redact / list / discard` | 否（`draft` 跑不碰模拟器的环境检查） | 放行 |
 | `feedback send` | 否（联网：上传给开发者的服务器） | 放行（用户在对话里同意后才跑，AGENTS.md 硬规则 10） |
+| `feedback issue / export` | 否（不联网：`issue` 只拼地址，`export` 只写本机的 zip） | 放行 |
 | `update apply maapilot\|maa-cli\|maa-core\|maa-resource` | 否（拿锁，换程序） | 放行 |
 | `game version` | 只读（adb 读版本，不拿锁；联网） | 放行 |
 | `game update [--download-only] [--keep]` | 操作（只在安装时拿锁） | 放行 |
@@ -1049,6 +1050,8 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
 | `feedback send <编号> --digest <digest>` | 上传。`--digest` 是给用户看过的那一版的 |
 | `feedback list` | `{drafts: [{id, status, created_at, sent_at, server_id}]}`；`status` 是 `draft` / `sent` / `broken`（文件坏了，只能 `discard`） |
 | `feedback discard <编号>` | 删掉一份没发的草稿（发过的留着；坏了的也能删） |
+| `feedback issue <编号> --title-file <文件> --body-file <文件>` | 发出去以后，拼一个公开 issue 的地址给用户自己打开、提交（见下面「公开 issue 和导出」） |
+| `feedback export <编号>` | 把要上传的包另存成 zip（草稿和发过的都行） |
 
 `draft` / `show` / `redact` 的 `data`：
 
@@ -1122,6 +1125,36 @@ Windows 上依赖有变时要换正被用着的 `maapilot.exe`，没实测过；
 | `needs_user` | 3 | 日常在跑或没收尾：不发，草稿留着（起草不受影响） |
 | `feedback_disabled` | 3 | 用户在 `config.yaml` 里关掉了反馈（`feedback.enabled: false`）：`draft`、`send` 都拒绝，什么都没做；agent 不再提反馈 |
 | `network` / `upload_failed` / `rate_limited` / `server_full` | 1 | 连不上或连接中断；服务器出错，或者收到的不是服务器的回复（要登录的 Wi-Fi、代理返回的网页：不算发出去了）；同一个 IP 发得太勤（过几分钟）；服务器当天收满了（明天）。草稿还在，稍后原样再发 |
+
+**公开 issue 和导出**（都不联网、不碰模拟器）：
+
+`feedback issue <编号> --title-file <文件> --body-file <文件>`：只给 `sent` 的反馈用（没发的 → `not_sent`）。用户愿意另开一个公开 issue 时，
+agent 把标题（一行，最多 200 字）和正文写成 UTF-8 文件（规矩同 `draft` 的文本文件），程序用同一套脱敏（加上这份反馈的 `--mask` 字样）再换一遍，
+拼成 `https://github.com/mansicer/MaaPilot/issues/new?template=feedback.yml&title=…&<栏>=…`（百分号编码）。程序不开浏览器、不连 GitHub，用户自己打开、用自己的账号提交。
+正文按 `### 小标题` 分段，每段填进 issue 表单（`.github/ISSUE_TEMPLATE/feedback.yml`）对应的一栏：
+
+| 小标题 | 表单的栏 |
+|---|---|
+| 问题和期望（必须有） | `problem` |
+| 经过和复现步骤 | `steps` |
+| 错误代码和报错 | `errors` |
+| 问题出在哪 | `area` |
+| 版本和环境 | `environment` |
+| 补充说明 | `notes` |
+
+反馈编号一栏（`feedback-id`）由程序按 `<编号>` 填，正文里可以不写（写了要一样）。第一个小标题前不能有字，小标题不能重复、不能是别的。
+
+`data`：`{id, fits, url, chars, limit, scrubbed, not_scrubbed, title, body}`。`title`、`body` 是脱敏后、要填进去的文字（`body` 按上面的小标题重新排好），给用户看的就是这一版；
+`chars` 是地址的长度。地址超过 `limit`（7000 字节：GitHub 那头对太长的地址打不开）时 `fits` 为假、`url` 是 `null`：正文改写成摘要再跑一次。
+
+`feedback export <编号>`：把要上传的包（`bundle/` 打的 zip，和 `send` 上传的一样，已经脱敏）存成 `private/feedback/<编号>/<编号>.zip`，草稿和发过的都行。
+`data`：`{id, status, path, bytes, files, digest}`，`path` 是绝对路径。丢掉草稿时一起删。
+
+| error.code | 退出码 | 什么情况 |
+|---|---|---|
+| `not_sent` | 2 | `issue`：这份反馈还没发出去 |
+| `bad_body` | 2 | `issue`：正文的小标题不认识、重复、第一个小标题前有字、没有"问题和期望"、反馈编号和这份对不上 |
+| `too_long` / `bad_file` | 2 | `issue`：标题超过 200 字；文件读不了、是空的、不是 UTF-8、是 `private/` 下别的文件 |
 
 ## memory —— 用户偏好（不碰模拟器）
 

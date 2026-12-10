@@ -537,3 +537,121 @@ def test_feedback_config_key_is_validated(tmp_path):
         with pytest.raises(cliutil.CliError) as e:
             config.load(p)
         assert e.value.code == "invalid_config"
+
+
+# --- 发出去以后：公开 issue、导出 ------------------------------------------------------------
+
+def sent(capsys, session, monkeypatch, *more):
+    monkeypatch.setattr(feedback, "http_post", Server())
+    d = draft(capsys, session, *more)
+    rc, env = run(capsys, "feedback", "send", d["id"], "--digest", d["digest"])
+    assert rc == 0, env
+    return d
+
+
+def issue(capsys, tmp_path, fid, title, body):
+    t, b = tmp_path / "issue-title.md", tmp_path / "issue-body.md"
+    t.write_text(title, encoding="utf-8")
+    b.write_text(body, encoding="utf-8")
+    return run(capsys, "feedback", "issue", fid, "--title-file", str(t), "--body-file", str(b))
+
+
+BODY = ("### 问题和期望\n\n日常跑到基建停了 & 没往下走；期望接着跑 100%\n\n"
+        "### 错误代码和报错\n\nmaa_failed：\"任务出错\"\n\n"
+        "### 版本和环境\n\nMaaPilot 0.4.1，macOS，Claude Code\n\n"
+        "### 补充说明\n\n整理自 agent，完整记录在反馈服务器\n")
+
+
+def test_issue_url_is_encoded_and_filled_by_field(capsys, session, tmp_path, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    d = sent(capsys, session, monkeypatch)
+    rc, env = issue(capsys, tmp_path, d["id"], "基建 停了 #1\n", BODY)
+    assert rc == 0, env
+    data = env["data"]
+    assert data["fits"] is True and data["chars"] == len(data["url"]) <= feedback.MAX_ISSUE_URL
+    u = urlsplit(data["url"])
+    assert f"{u.scheme}://{u.netloc}{u.path}" == feedback.ISSUE_URL
+    assert " " not in data["url"] and "+" not in u.query and "%20" in u.query and "%26" in u.query
+    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+    assert q["template"] == "feedback.yml" and q["title"] == "基建 停了 #1" and q["feedback-id"] == d["id"]
+    assert q["problem"] == "日常跑到基建停了 & 没往下走；期望接着跑 100%"
+    assert q["errors"] == 'maa_failed："任务出错"' and q["notes"].startswith("整理自 agent")
+    assert set(q) == {"template", "title", "feedback-id", "problem", "errors", "environment", "notes"}
+    assert data["body"].startswith("### 问题和期望\n\n日常跑到基建停了")
+
+
+def test_issue_text_goes_through_the_scrubber(capsys, session, tmp_path, monkeypatch):
+    d = sent(capsys, session, monkeypatch, "--mask", "张三丰")
+    rc, env = issue(capsys, tmp_path, d["id"], "alice 的日常停了",
+                    f"### 问题和期望\n\n博士甲 在 {tmp_path}/private 下，张三丰 的邮箱 a@b.com\n")
+    assert rc == 0, env
+    data = env["data"]
+    for leak in ("博士甲", str(tmp_path), "张三丰", "a@b.com", "alice"):
+        assert leak not in data["url"] and leak not in data["body"] and leak not in data["title"], leak
+    assert data["scrubbed"]["账号"] == 1 and data["scrubbed"]["指定的字样"] == 1 and data["scrubbed"]["邮箱"] == 1
+    assert data["title"] == "<用户> 的日常停了"
+
+
+def test_issue_too_long_for_a_url_says_so(capsys, session, tmp_path, monkeypatch):
+    d = sent(capsys, session, monkeypatch)
+    rc, env = issue(capsys, tmp_path, d["id"], "停了", "### 问题和期望\n\n" + "停" * 1000)    # 一个字编码后 9 字节
+    assert rc == 0 and env["data"]["fits"] is False and env["data"]["url"] is None
+    assert env["data"]["chars"] > feedback.MAX_ISSUE_URL == env["data"]["limit"]
+    assert issue(capsys, tmp_path, d["id"], "停了", "### 问题和期望\n\n" + "停" * 600)[1]["data"]["fits"] is True
+
+
+def test_issue_only_after_sent(capsys, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(feedback, "http_post", lambda *a, **k: pytest.fail("不该发"))
+    d = draft(capsys, session)
+    rc, env = issue(capsys, tmp_path, d["id"], "停了", BODY)
+    assert rc == 2 and env["error"]["code"] == "not_sent"
+
+
+@pytest.mark.parametrize("body", [
+    "开头没有小标题\n### 问题和期望\n\nx\n",
+    "### 问题和期望\n\nx\n### 心情\n\ny\n",
+    "### 问题和期望\n\nx\n### 问题和期望\n\ny\n",
+    "### 错误代码和报错\n\nx\n",
+    "### 反馈编号\n\nfb-20260101-000000-abcd\n### 问题和期望\n\nx\n",
+])
+def test_issue_body_layout_is_checked(capsys, session, tmp_path, monkeypatch, body):
+    d = sent(capsys, session, monkeypatch)
+    rc, env = issue(capsys, tmp_path, d["id"], "停了", body)
+    assert rc == 2 and env["error"]["code"] == "bad_body", env
+
+
+def test_issue_accepts_its_own_id_and_refuses_a_private_file(capsys, session, tmp_path, monkeypatch):
+    d = sent(capsys, session, monkeypatch)
+    rc, env = issue(capsys, tmp_path, d["id"], "停了", f"### 反馈编号\n\n{d['id']}\n\n" + BODY)
+    assert rc == 0 and "反馈编号" not in env["data"]["body"]
+    (paths.PRIVATE / "goals.md").write_text("### 问题和期望\n\n目标\n", encoding="utf-8")
+    rc, env = run(capsys, "feedback", "issue", d["id"], "--title-file", str(tmp_path / "issue-title.md"),
+                  "--body-file", str(paths.PRIVATE / "goals.md"))
+    assert rc == 2 and env["error"]["code"] == "bad_file"
+
+
+def test_issue_template_matches_the_fields():
+    import yaml
+    form = yaml.safe_load((paths.ROOT / ".github" / "ISSUE_TEMPLATE" / feedback.ISSUE_TEMPLATE).read_text(encoding="utf-8"))
+    fields = [(x["id"], x["attributes"]["label"]) for x in form["body"] if x["type"] != "markdown"]
+    assert fields == [feedback.ISSUE_ID_FIELD, *feedback.ISSUE_FIELDS]
+
+
+def test_export_writes_the_same_zip_as_send(capsys, session, monkeypatch):
+    monkeypatch.setattr(feedback, "http_post", lambda *a, **k: pytest.fail("导出不该联网"))
+    d = draft(capsys, session)
+    rc, env = run(capsys, "feedback", "export", d["id"])
+    assert rc == 0, env
+    data = env["data"]
+    folder = paths.PRIVATE / "feedback" / d["id"]
+    p = folder / f"{d['id']}.zip"
+    assert data["path"] == str(p.resolve()) and data["status"] == "draft" and data["digest"] == d["digest"]
+    assert p.read_bytes() == feedback.pack(folder) and data["bytes"] == p.stat().st_size
+    with zipfile.ZipFile(p) as z:
+        assert sorted(z.namelist()) == ["feedback.json", "session.md"] == sorted(data["files"])
+        assert "博士甲" not in z.read("session.md").decode("utf-8")
+    assert run(capsys, "feedback", "show", d["id"])[1]["data"]["digest"] == d["digest"]      # 导出的 zip 不算草稿内容
+    monkeypatch.setattr(feedback, "http_post", Server())
+    assert run(capsys, "feedback", "send", d["id"], "--digest", d["digest"])[0] == 0
+    rc, env = run(capsys, "feedback", "export", d["id"])
+    assert rc == 0 and env["data"]["status"] == "sent"

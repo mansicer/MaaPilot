@@ -133,10 +133,13 @@ OCR 模型有两代：MAA 在 2026-11-02 换了 PaddleOCR 的模型（PP-OCRv3 �
 - 发版（用户要求时）：改 `__version__` → 提交 → `git tag v<版本>` → 推送标签，提交开 PR（main 不能直接推）。PR 要用普通合并（merge commit），不用 squash / rebase，标签指的提交才在 main 上。
   CI 在标签上先跑检查（ruff、mypy、权限文件）和各系统的测试、核对标签和 `__version__` 一致，再建一个 GitHub Release **草稿**（自动生成的更新列表）；
   把更新说明改成给玩家看的中文（新功能、修了什么、要用户做什么），再在 GitHub 上发布。
+  从用户反馈来的修复，在那一条旁边写上反馈编号（`fb-…`，几份就写几个）：用户的 agent 拿它和本机发过的反馈对，告诉用户"你反馈的问题在这一版修了"（skill `maapilot-update`）。
   用户的 agent 只认**已发布的正式 Release**（`update check`），草稿和带 `-` 的预发布都收不到；发布后，用户的 agent 会把更新说明转述给用户。
   本地 `main` 快进到标签才算更新（`update apply`），所以标签必须在 main 上；别删、别改已发布的标签。
   MAA 资源自动更新、不问用户（用户 11-05 定）：日常开头 `maa hot-update`，加上 maa-cli 的 `auto_update`。
   这条路不能断（用户 11-05 定）：改 `maapilot/knowledge/updates.py`、`tools/update_cmd.py` 和 `MAAPILOT_REPO` 要想清楚旧版本还收不收得到更新；仓库改名、搬家前先发一版指向新地址的。带 `-` 的标签（`v0.1.0-rc1`）标成预发布。
+- 在 issue 上回复（包括用户发过反馈后自己开的公开 issue）只写结论和修复的 PR：不引用反馈的原话、会话记录、截图、日志，也不贴从反馈服务器上看到的任何内容。
+  反馈里的东西只在反馈服务器上，issue 是公开的。
 
 ## 测试环境
 - 本机的模拟器、服务器、日常时间都看 `private/config.yaml`，不写进仓库。
