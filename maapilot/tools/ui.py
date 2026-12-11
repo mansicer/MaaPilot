@@ -106,6 +106,8 @@ class Screen:
                     self.detail = "还没设置模拟器"
                     return None
                 from maapilot.crew.core import Game
+                from maapilot.tools import common
+                common.ensure_device()                  # 按 config.yaml 设好连接（不经 cliutil.device()，没人替我们设）
                 self._game = Game(debug=False, ocr=False, readonly=True)
             except Exception as e:                      # noqa: BLE001 - 没装、没开模拟器
                 self.detail = f"连不上模拟器：{e}"
