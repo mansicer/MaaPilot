@@ -371,7 +371,7 @@ def cmd_ui(args) -> dict:
     agent = None
     if args.agent == "dsh":
         from maapilot.tools.ui_agent import DshWeb
-        agent = DshWeb()
+        agent = DshWeb(port=args.agent_port, patches=args.agent_patch or _agent_patches())
     try:
         httpd = ThreadingHTTPServer((args.host, args.port), make_handler(screen, token, streamer, agent))
     except OSError as e:
@@ -404,6 +404,16 @@ def cmd_ui(args) -> dict:
     return {"url": url, "stopped": True, "ran_s": round(time.monotonic() - started, 1)}
 
 
+def _agent_patches() -> list:
+    """config.yaml 的 ui.agent_patches（DSH 网页版额外叠加的配置层）；没配置文件或写错 → 空。"""
+    try:
+        from maapilot import config
+        got = (config.load().get("ui") or {}).get("agent_patches") or []
+    except CliError:
+        return []
+    return [str(p) for p in got] if isinstance(got, list) else []
+
+
 def register(sub) -> None:
     p = sub.add_parser("ui", help="只读看板：在浏览器里看游戏画面、正在跑的命令、日常和目标（原型）")
     p.add_argument("--host", default="127.0.0.1", help="监听的地址（默认只在本机；改成别的会生成口令）")
@@ -413,5 +423,9 @@ def register(sub) -> None:
     p.add_argument("--interval", type=float, default=FRAME_INTERVAL, help="截图时多久取一帧画面（秒）")
     p.add_argument("--agent", choices=("dsh", "none"), default="dsh",
                    help="右侧嵌哪个 agent：dsh（后台起 DSH 网页版，默认；没装就不嵌）/ none（只显示最近的命令）")
+    p.add_argument("--agent-patch", action="append", metavar="FILE",
+                   help="DSH 网页版额外叠加的配置层（dsh web --patch，可写多次；不写就用 config.yaml 的 ui.agent_patches）")
+    p.add_argument("--agent-port", type=int, default=8791,
+                   help="DSH 网页版的端口（默认 8791；固定端口下次打开能接上上次的对话，0 = 随机）")
     p.add_argument("--fps", type=int, default=10, help="视频流每秒几帧（默认 10；0 不用视频流、只截图）")
     p.set_defaults(func=cmd_ui, command="ui")

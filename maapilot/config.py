@@ -20,6 +20,7 @@ DEFAULTS = {
               "default_stage": "1-7", "params": {}, "task_timeout_min": 90},
     "game": {"accept_terms": None},
     "feedback": {"enabled": True},
+    "ui": {"agent_patches": []},
 }
 
 # v0.1 的设置（定时叫起无头 agent、系统定时的开关）：写了就忽略，doctor 的 agent_config 提示可以删

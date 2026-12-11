@@ -28,6 +28,13 @@ game:
 # feedback:
 #   enabled: false
 
+# 看板（maapilot ui）右侧嵌的 DSH 网页版额外叠加的配置层（dsh web --patch），按顺序叠加。
+# 你平时用的 DSH 网页版如果靠 --patch 加了模型（自己的中转、默认模型），把同样的文件写在这里，看板里的 DSH 才有这些模型。
+# 模型密钥照旧放在 DSH 自己的地方（~/.dsh/.env 等），不要写进这里。
+# ui:
+#   agent_patches:
+#     - ~/.dsh-example/models.patch.yml
+
 # 每天定时跑日常的时间（本机时间，24 小时制）。程序不按它定时：agent 按它在你用的 harness 里建会话内定时
 # （Claude Code 的定时、Codex 桌面版的定时任务），到点在会话里叫醒 agent 跑日常；改了要请 agent 重新定好。
 # 游戏每天 04:00 换日，别把时间点放在 04:00 前后几分钟。

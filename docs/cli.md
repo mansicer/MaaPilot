@@ -78,7 +78,7 @@
 | `daily unschedule` | 否（删 v0.1 留下的 crontab 行 / Windows 任务） | 放行 |
 | `host status` / `host install <claude\|codex>` | 否（`install codex` 改 Codex 的用户设置） | 放行 |
 | `report show / latest / list / write` | 否 | 放行 |
-| `ui [--host H] [--port P] [--open] [--fps N] [--agent dsh\|none] [--demo <文件夹>]` | 只读视频流 / 截图，**不拿锁**；右侧嵌 DSH 网页版（给用户开的看板，agent 一般不用跑） | 放行 |
+| `ui [--host H] [--port P] [--open] [--fps N] [--agent dsh\|none] [--agent-port P] [--agent-patch F] [--demo <文件夹>]` | 只读视频流 / 截图，**不拿锁**；右侧嵌 DSH 网页版（给用户开的看板，agent 一般不用跑） | 放行 |
 
 权限规则是 `maapilot` 整个放行、只列例外，表里没列的新命令也放行。
 "放行"的命令不弹确认；"询问"的（`guard allow`，还有开发用的 `dev`）每次都弹宿主的确认（Claude Code 的 `ask`、Codex 的 `prompt`）。
@@ -1209,6 +1209,8 @@ DSH 网页版只监听本机，所以只有在运行看板的这台电脑上用�
 
 - `--fps N`：视频流每秒几帧（默认 10）；`0` 不用视频流、只截图。
 - `--agent dsh|none`：右侧嵌哪个 agent（默认 `dsh`，没装就不嵌）。
+- `--agent-port P`：DSH 网页版的端口（默认 8791）。固定端口是为了下次打开看板还接着上次的对话：DSH 把当前对话记在浏览器里，浏览器按端口分开记。端口被占用时这次换随机端口，看板底部会提示；`0` 表示总用随机端口。
+- `--agent-patch F`：DSH 网页版额外叠加的配置层（`dsh web --patch`），可写多次；不写就用 config.yaml 的 `ui.agent_patches`。你平时的 DSH 网页版如果靠 `--patch` 加了模型（自己的中转、默认模型），看板里的 DSH 要叠上同样的文件才有这些模型；密钥照旧由 DSH 从它自己的 `.env` 读。找不到的文件这次跳过，看板底部会提示。
 - `--host`：默认只监听本机，只认本机地址的 Host（挡 DNS 重绑定）。改成别的地址（比如 `0.0.0.0` 给手机看）时自动生成一个口令，终端里打印的地址带着它，不带口令的请求一律 403。
 - `--demo <文件夹>`：不连模拟器，循环播放文件夹里的截图（开发、演示用）。
 - 退出后 `data`：`{url, stopped, ran_s}`。

@@ -1,5 +1,6 @@
 """看板右侧的 agent（后台的 DSH 网页版）与看板的 Host 检查。不真的起 DSH。"""
 import io
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -38,6 +39,7 @@ def spawner(lines, seen=None, keep_open=False):
 
 def test_ready_when_dsh_prints_its_url(tmp_path, monkeypatch):
     seen = []
+    monkeypatch.setattr(ui_agent, "port_free", lambda port: True)
     a = ui_agent.DshWeb(program="dsh", cwd=tmp_path, spawn=spawner(["booting…", "dsh web: http://127.0.0.1:7193/?token=abc"], seen, keep_open=True))
     def kill(p, grace_s):
         p.killed = True
@@ -45,10 +47,27 @@ def test_ready_when_dsh_prints_its_url(tmp_path, monkeypatch):
     monkeypatch.setattr(ui_agent.procs, "kill_tree", kill)
     a.start()
     assert a.wait(5)
-    assert a.status() == {"kind": "dsh", "state": "ready", "url": "http://127.0.0.1:7193/?token=abc", "detail": None}
+    assert a.status() == {"kind": "dsh", "state": "ready", "url": "http://127.0.0.1:7193/?token=abc", "detail": None,
+                          "note": None}
     a.stop()
     assert a.status()["state"] == "stopped"
-    assert seen[0][0] == ["dsh", "web", "--no-open", "--port", "0"] and seen[0][1]["cwd"] == str(tmp_path)
+    assert seen[0][0] == ["dsh", "--profile", "web", "--no-open", "--port", "8791"] and seen[0][1]["cwd"] == str(tmp_path)
+
+
+def test_busy_fixed_port_falls_back_to_random(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(ui_agent, "port_free", lambda port: False)
+    a = ui_agent.DshWeb(program="dsh", cwd=tmp_path, spawn=spawner(["dsh web: http://127.0.0.1:7193/?token=abc"], seen))
+    a.start()
+    assert a.wait(5)
+    assert seen[0][0][-1] == "0" and "8791" in a.status()["note"]
+
+
+def test_port_free_sees_a_listener():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen()
+        assert not ui_agent.port_free(sock.getsockname()[1])
 
 
 def test_url_must_be_local():
@@ -114,3 +133,26 @@ def test_host_name_parsing():
     assert ui._host_name("[::1]:8790") == "[::1]"
     assert ui._host_name("LOCALHOST") == "localhost"
     assert ui._host_name(None) == ""
+
+
+
+def test_patches_are_passed_and_missing_ones_noted(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(ui_agent, "port_free", lambda port: True)
+    have = tmp_path / "models.patch.yml"
+    have.write_text("[]", encoding="utf-8")
+    a = ui_agent.DshWeb(program="dsh", cwd=tmp_path, patches=[have, tmp_path / "gone.yml"],
+                        spawn=spawner(["dsh web: http://127.0.0.1:7193/?token=abc"], seen))
+    a.start()
+    assert a.wait(5)
+    argv = seen[0][0]
+    assert argv == ["dsh", "--profile", "web", "--patch", str(have), "--no-open", "--port", "8791"] and argv.count("--patch") == 1
+    assert "gone.yml" in a.status()["note"]
+
+
+def test_agent_patches_from_config(tmp_path, monkeypatch):
+    from maapilot import config
+    monkeypatch.setattr(config, "load", lambda: {"ui": {"agent_patches": ["~/x.yml"]}})
+    assert ui._agent_patches() == ["~/x.yml"]
+    monkeypatch.setattr(config, "load", lambda: {"ui": {"agent_patches": "oops"}})
+    assert ui._agent_patches() == []
