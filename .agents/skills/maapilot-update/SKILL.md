@@ -1,6 +1,6 @@
 ---
 name: maapilot-update
-description: 更新 MaaPilot 和 MAA via MaaPilot —— 开会话或日常发现新版本时告诉用户、问要不要更新，用户同意后更新；好几天查不到版本信息时告诉用户。Use when `update check` at session start or a daily run result shows a new version or lost, or the user asks 更新 MaaPilot / 更新 MAA / 现在是什么版本 (update / upgrade / version). 游戏客户端的更新见 maapilot-events。
+description: 更新 MaaPilot 和 MAA（不是游戏本身）。用于版本检查或日常结果有新版本、好几天查不到版本，或用户说更新 MaaPilot / 更新 MAA / 现在是什么版本。
 ---
 
 # maapilot-update：更新 MaaPilot 和 MAA

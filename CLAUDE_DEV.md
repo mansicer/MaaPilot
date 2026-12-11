@@ -24,7 +24,7 @@
 ## 项目
 - 命令契约：`docs/cli.md`（每个命令的参数、输出、错误码、`private/` 文件、配置项），用户的 agent 也读。
   开发用的内容另放两个文件，用户的 agent 不读：`docs/cli-dev.md`（权限规则怎么生成、开发用的命令、反馈的上传格式）、`docs/harness-dev.md`（接新 harness 要改哪些文件、各 harness 的验证记录）。
-  给 agent 读的文档（`AGENTS.md`、skills、`docs/cli.md`、`docs/harnesses/`）只写做法：不写"哪天测过""待实测"这类开发记录，测出来 agent 要知道的结论写成做法或事实。
+  给 agent 读的文档（`AGENTS.md`、skills、`docs/cli.md`、`docs/harnesses/`、`docs/memory-tidy.md`）只写做法：不写"哪天测过""待实测"这类开发记录，测出来 agent 要知道的结论写成做法或事实。
 - 系统功能交给 harness（设计哲学第 1 条，用户 10-20 定）：定时、叫醒会话、通知用户都用 agent 所在 harness 自己的（定时任务），
   程序不装系统定时任务、不无头叫起 agent、不往会话里推消息、不发系统通知 / webhook。各 harness 的做法各写一个文件（`docs/harnesses/<名字>.md`），`AGENTS.md` 和 skills 只写通用的；接新 harness 要改哪些文件、各 harness 的验证记录见 `docs/harness-dev.md`。
 - 目录：
@@ -41,7 +41,7 @@ MaaPilot/
   templates/config.yaml   配置模板
   .tools/                 项目自己下载的 maa-cli、adb（不入库，`maapilot tools install`）
   private/                用户数据（不入库）：config.yaml、goals.md、快照、日志、汇报、用户偏好
-  docs/                   命令说明（cli.md）；各 harness 的说明（harnesses/：README.md 通用，<名字>.md 各一份）；
+  docs/                   命令说明（cli.md）；整理用户偏好的做法（memory-tidy.md）；各 harness 的说明（harnesses/：README.md 通用，<名字>.md 各一份）；
                           开发文档（cli-dev.md、harness-dev.md，用户的 agent 不读）
   templates/<harness>/    要用户改 harness 自己配置时的片段（有才建）
 ```

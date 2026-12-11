@@ -1,6 +1,6 @@
 ---
 name: maapilot-feedback
-description: 把用户的使用反馈发给 MaaPilot 开发者 via MaaPilot —— 用户说想反馈问题、吐槽不好用、提建议时，整理这次会话的经过、收集不含个人信息的环境信息、在对话里给用户看过要上传的内容，用户同意后上传。Use when the user says 我要反馈 / 反馈一下 / 这个不好用想告诉开发者 / 提个建议 / 报个 bug (feedback / report a problem / suggestion).
+description: 把使用反馈发给 MaaPilot 开发者：整理经过、给用户看过、同意后上传。用于用户说我要反馈 / 报个 bug / 提个建议 / 这个不好用。
 ---
 
 # maapilot-feedback：把反馈发给开发者

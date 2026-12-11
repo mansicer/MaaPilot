@@ -1,6 +1,6 @@
 ---
 name: maapilot-setup
-description: 第一次使用 MaaPilot 的设置向导 —— 确认模拟器、找 ADB 地址、doctor 逐项排查、装 maa-cli 与资源、试启动游戏、第一次读仓库和干员、问日常几点跑做哪些、用 harness 的定时定好定时日常、清掉旧版的系统定时、写 setup.json。Use at session start when doctor --brief says next "setup" (private/setup.json missing), or when the user says 重新设置 / 换模拟器 / reinstall / setup / first run.
+description: 第一次设置 MaaPilot：模拟器、运行环境、MAA、日常几点跑、定好定时日常。用于启动检查 next 是 setup 或缺运行环境，或用户说重新设置 / 换模拟器。
 ---
 
 # maapilot-setup：第一次设置

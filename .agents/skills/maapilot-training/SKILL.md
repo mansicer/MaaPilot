@@ -1,6 +1,6 @@
 ---
 name: maapilot-training
-description: 在游戏里给明日方舟干员升级、精英化、升技能、专精（训练室）、模组 via MaaPilot —— 精英化 / 升技能 / 专精先交给 MAA 的干员培养（op progress），升级用 op upgrade，失败就截图、自己在界面上点完；各页面的路线、确认框上看什么、常见卡点（等级拨盘、升级提示遮挡、训练室占用、材料不足）；做完核对。Use when actually performing 升级/精英化/精2/升技能/专精/专三/模组 in the game (level up / promote / skill up / mastery / module).
+description: 在游戏里给干员升级、精英化、升技能、专精、模组，并核对结果。用于真的要动手练干员时（升级 / 精2 / 升技能 / 专三 / 模组）。
 ---
 
 # maapilot-training：升级、精英化、技能、专精、模组
