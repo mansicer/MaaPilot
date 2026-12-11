@@ -1,9 +1,14 @@
 """`maapilot ui`：只读看板（原型）。在本机起一个网页服务，浏览器里看：游戏画面、正在跑的命令、最近的命令、日常进度、进行中的目标。
 
-只读：不点、不改任何东西，也不拿模拟器的锁。画面用只读连接截图（`Game(readonly=True)`：不在设备上起输入服务，
-和 `screen shot` 一样，日常在跑时也能截）；连不上模拟器时退回最近一张截图文件。`--demo <文件夹>` 循环播放一个文件夹里的截图（开发、演示用）。
+只读：不点、不改任何东西，也不拿模拟器的锁。画面首选视频流（`ui_stream`：scrcpy 的服务端在模拟器里编 H.264，
+不开控制通道，每秒 10 帧）；浏览器解不了视频（不是本机地址打开时浏览器不给 WebCodecs）、服务端取不到时退回截图：
+只读连接截图（`Game(readonly=True)`：不在设备上起输入服务，和 `screen shot` 一样，日常在跑时也能截），
+有人在看视频流时暂停截图；连不上模拟器时退回最近一张截图文件。`--demo <文件夹>` 循环播放一个文件夹里的截图（开发、演示用）。
 
-默认只监听本机（127.0.0.1），不用口令。`--host` 改成别的地址时自动生成一个口令，地址里带着它才能看
+右侧是 agent（`ui_agent`：后台起的 DSH 网页版，嵌在看板里）：用户在看板里直接和 agent 对话、让它干活；
+没装 DSH、起不来时右侧照旧是最近的命令。看板本身还是只读，操作游戏的是 agent（照旧通过 maapilot 命令）。
+
+默认只监听本机（127.0.0.1），不用口令，但只认本机地址的 Host（挡住 DNS 重绑定：别的网站借本机地址读看板和 agent 的口令）。`--host` 改成别的地址时自动生成一个口令，地址里带着它才能看
 （看板上有游戏画面、目标原话，不能谁都能看）。
 
 数据都从现有的文件读：
@@ -43,7 +48,7 @@ FRAME_WIDTH = 1280
 class Screen:
     """后台线程不停地取最新一帧，存成 JPEG 字节。source：live（模拟器）/ file（最近的截图文件）/ demo / none。"""
 
-    def __init__(self, demo: Path | None = None, interval: float = FRAME_INTERVAL):
+    def __init__(self, demo: Path | None = None, interval: float = FRAME_INTERVAL, paused=lambda: False):
         self.demo = sorted(p for p in demo.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES) if demo else None
         self.interval = interval
         self.frame: bytes | None = None
@@ -55,6 +60,7 @@ class Screen:
         self._i = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._paused = paused                   # () → True：有人在看视频流，不用截图（省模拟器的 CPU）
 
     def start(self) -> None:
         threading.Thread(target=self._loop, name="ui-screen", daemon=True).start()
@@ -84,13 +90,15 @@ class Screen:
             self._i += 1
             self._set(_encode_file(p), "demo", p.name)
             return
+        if self._paused():
+            return
         img = self._live()
         if img is not None:
             self._set(_encode_array(img), "live", None)
             return
-        p = latest_shot()
-        if p is not None:
-            self._set(_encode_file(p), "file", p.name)
+        shot = latest_shot()
+        if shot is not None:
+            self._set(_encode_file(shot), "file", shot.name)
         else:
             self._set(None, "none", self.detail)
 
@@ -237,16 +245,18 @@ def goals_state() -> list[dict]:
             for g in goals.active_goals()]
 
 
-def state(screen: Screen) -> dict:
+def state(screen: Screen, streamer=None, agent=None) -> dict:
     from maapilot import version
     _, shot = screen.snapshot()
+    shot["stream"] = streamer.status() if streamer is not None else None
     return {"now": datetime.now().astimezone().isoformat(timespec="seconds"),
             "version": _safe(lambda: version.info()["text"]),
             "running": _safe(running_command),
             "daily": _safe(daily_state, {"running": None, "open": None}),
             "goals": _safe(goals_state, []),
             "commands": _safe(recent_commands, []),
-            "screen": shot}
+            "screen": shot,
+            "agent": agent.status() if agent is not None else None}
 
 
 # --- 网页服务 --------------------------------------------------------------------------------
@@ -260,7 +270,18 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def make_handler(screen: Screen, token: str | None):
+LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]", "::1")
+
+
+def _host_name(host_header: str | None) -> str:
+    """Host 头 → 主机名（去掉端口；IPv6 保留方括号）。"""
+    h = (host_header or "").strip().lower()
+    if h.startswith("["):
+        return h[: h.find("]") + 1] if "]" in h else h
+    return h.rsplit(":", 1)[0] if ":" in h else h
+
+
+def make_handler(screen: Screen, token: str | None, streamer=None, agent=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaaPilotUI"
 
@@ -279,13 +300,16 @@ def make_handler(screen: Screen, token: str | None):
 
         def do_GET(self) -> None:                       # noqa: N802 - http.server 的接口名
             u = urlsplit(self.path)
+            if token is None and _host_name(self.headers.get("Host")) not in LOOPBACK_NAMES:
+                self._send(403, b"forbidden host", "text/plain; charset=utf-8")    # DNS 重绑定
+                return
             if token is not None and parse_qs(u.query).get("token", [""])[0] != token:
                 self._send(403, b"forbidden", "text/plain; charset=utf-8")
                 return
             if u.path in ("/", "/index.html"):
                 self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
             elif u.path == "/api/state":
-                body = json.dumps(state(screen), ensure_ascii=False, default=str).encode("utf-8")
+                body = json.dumps(state(screen, streamer, agent), ensure_ascii=False, default=str).encode("utf-8")
                 self._send(200, body, "application/json; charset=utf-8")
             elif u.path == "/api/screen.jpg":
                 frame, _ = screen.snapshot()
@@ -293,10 +317,45 @@ def make_handler(screen: Screen, token: str | None):
                     self._send(404, b"no frame", "text/plain; charset=utf-8")
                 else:
                     self._send(200, frame, "image/jpeg")
+            elif u.path == "/api/stream":
+                self._stream()
             else:
                 self._send(404, b"not found", "text/plain; charset=utf-8")
 
+        def _stream(self) -> None:
+            """H.264（Annex B）一直往下写，直到浏览器断开或模拟器那边断了。开不了 → 503 + 原因（网页退回截图）。"""
+            from maapilot.tools.ui_stream import StreamError
+            if streamer is None:
+                self._send(503, "这个看板没开视频流".encode(), "text/plain; charset=utf-8")
+                return
+            try:
+                session = streamer.open()
+            except (StreamError, OSError) as e:
+                self._send(503, str(e).encode(), "text/plain; charset=utf-8")
+                return
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                for chunk in session.iter_chunks():
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except OSError:                             # 浏览器关了页面 / 模拟器断了
+                pass
+            finally:
+                streamer.release(session)
+
     return Handler
+
+
+def _connection():
+    """视频流用的模拟器连接（config.yaml 的 emulator）。"""
+    from maapilot.crew import device
+    from maapilot.tools import common
+    common.ensure_device()
+    return device.current()
 
 
 def cmd_ui(args) -> dict:
@@ -304,9 +363,17 @@ def cmd_ui(args) -> dict:
     if demo is not None and not demo.is_dir():
         raise CliError("bad_arguments", f"--demo 要是一个文件夹：{args.demo}", exit=BAD_REQUEST)
     token = None if _is_loopback(args.host) else secrets.token_urlsafe(16)
-    screen = Screen(demo, interval=args.interval)
+    streamer = None
+    if demo is None and args.fps > 0:
+        from maapilot.tools.ui_stream import Streamer
+        streamer = Streamer(_connection, fps=args.fps)
+    screen = Screen(demo, interval=args.interval, paused=(lambda: streamer.viewers > 0) if streamer else (lambda: False))
+    agent = None
+    if args.agent == "dsh":
+        from maapilot.tools.ui_agent import DshWeb
+        agent = DshWeb()
     try:
-        httpd = ThreadingHTTPServer((args.host, args.port), make_handler(screen, token))
+        httpd = ThreadingHTTPServer((args.host, args.port), make_handler(screen, token, streamer, agent))
     except OSError as e:
         raise CliError("port_busy", f"{args.host}:{args.port} 用不了：{e}", hint="换一个端口：--port <端口>",
                        exit=BAD_REQUEST) from e
@@ -318,6 +385,10 @@ def cmd_ui(args) -> dict:
         import webbrowser
         webbrowser.open(url)
     screen.start()
+    if agent is not None:
+        agent.start()
+    if streamer is not None:
+        threading.Thread(target=streamer.prepare, name="ui-stream-prepare", daemon=True).start()
     started = time.monotonic()
     try:
         httpd.serve_forever()
@@ -325,6 +396,10 @@ def cmd_ui(args) -> dict:
         pass
     finally:
         screen.stop()
+        if streamer is not None:
+            streamer.close_all()
+        if agent is not None:
+            agent.stop()
         httpd.server_close()
     return {"url": url, "stopped": True, "ran_s": round(time.monotonic() - started, 1)}
 
@@ -335,5 +410,8 @@ def register(sub) -> None:
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"端口（默认 {DEFAULT_PORT}）")
     p.add_argument("--open", action="store_true", help="启动后用默认浏览器打开")
     p.add_argument("--demo", help="演示用：循环播放这个文件夹里的截图，不连模拟器")
-    p.add_argument("--interval", type=float, default=FRAME_INTERVAL, help="多久取一帧画面（秒）")
+    p.add_argument("--interval", type=float, default=FRAME_INTERVAL, help="截图时多久取一帧画面（秒）")
+    p.add_argument("--agent", choices=("dsh", "none"), default="dsh",
+                   help="右侧嵌哪个 agent：dsh（后台起 DSH 网页版，默认；没装就不嵌）/ none（只显示最近的命令）")
+    p.add_argument("--fps", type=int, default=10, help="视频流每秒几帧（默认 10；0 不用视频流、只截图）")
     p.set_defaults(func=cmd_ui, command="ui")

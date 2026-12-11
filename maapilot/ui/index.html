@@ -22,10 +22,28 @@
   header .meta b { color: var(--text); font-weight: 600; margin-left: 4px; }
   .pill { border: 1px solid var(--blue); color: var(--blue); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
   .pill.idle { border-color: var(--line); color: var(--dim); }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 0 20px 20px; height: calc(100% - 58px); }
-  .left { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-  .screen { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; }
-  .screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  /* 区域大小：--rw 右栏宽、--bh 左下信息区高；拖分隔条改，存在浏览器里（localStorage），双击分隔条恢复默认 */
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 14px clamp(280px, var(--rw, 380px), 60vw); padding: 0 20px 20px; height: calc(100% - 58px); }
+  /* 左栏不整栏滚动：下面一行三格固定高度，画面占剩下的空间、按 16:9 缩放 */
+  /* 画面行高 = 左栏宽能放下的 16:9 高度，但给下面至少留 --bhc；多出来的高度都给下面三格 */
+  .left { --bhc: clamp(110px, var(--bh, clamp(150px, 27vh, 260px)), 55vh);
+    container-type: size; display: grid; grid-template-rows: auto 14px minmax(var(--bhc), 1fr); min-height: 0; min-width: 0; }
+  .gutter { position: relative; touch-action: none; }
+  .gutter::after { content: ""; position: absolute; border-radius: 2px; background: var(--line); transition: background .15s; }
+  .gutter:hover::after, body.dragging .gutter.on::after { background: var(--blue); }
+  .gutter.v { cursor: col-resize; }
+  .gutter.v::after { left: 6px; width: 2px; top: 30%; height: 40%; }
+  .gutter.h { cursor: row-resize; }
+  .gutter.h::after { top: 6px; height: 2px; left: 35%; width: 30%; }
+  body.dragging { user-select: none; }
+  body.dragging iframe, body.dragging canvas { pointer-events: none; }   /* 拖过 DSH 的 iframe 时别让它吞掉鼠标 */
+  .screenwrap { height: min(100cqw * 9 / 16, 100cqh - 14px - var(--bhc)); min-height: 0; min-width: 0; container-type: size; display: flex; justify-content: center; align-items: flex-start; }
+  .bottom { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 12px; min-height: 0; }
+  .bottom > .panel { min-height: 0; overflow-y: auto; }
+  * { scrollbar-width: thin; scrollbar-color: #2b3850 transparent; }
+  .screen { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9;
+    width: min(100cqw, 100cqh * 16 / 9); }       /* 左栏剩下的宽、高都装得下的最大 16:9 */
+  .screen img, .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
   .screen .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); }
   .chip { position: absolute; left: 14px; top: 14px; background: rgba(11, 15, 23, .82); border: 1px solid var(--line);
     border-radius: 10px; padding: 8px 14px; display: flex; gap: 12px; align-items: center; max-width: calc(100% - 28px); }
@@ -34,7 +52,7 @@
     background: rgba(11, 15, 23, .7); padding: 2px 8px; border-radius: 6px; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
   .panel h3 { margin: 0 0 8px; font-size: 13px; color: var(--dim); font-weight: 500; }
-  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
   .exec { font-family: var(--mono); font-size: 13px; }
   .exec .line { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .exec .line.now { color: var(--text); }
@@ -58,9 +76,28 @@
   .item .when { color: var(--dim); font-size: 12px; white-space: nowrap; }
   .day { color: var(--dim); font-size: 12px; padding: 10px 0 2px; }
   .muted { color: var(--dim); }
+  .right.agent .head, .right.agent .feed, .right.agent .foot { display: none; }
+  .agentbox { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .right.agent .agentbox { display: flex; }
+  .agentbox .bar { padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim);
+    display: flex; gap: 8px; align-items: center; }
+  .agentbox .bar b { color: var(--text); font-size: 13px; white-space: nowrap; }
+  .agentbox iframe { flex: 1; width: 100%; border: 0; border-radius: 0 0 10px 10px; background: var(--bg); }
+  .cmdpanel { display: none; }
+  body.agent .cmdpanel { display: block; }
+  body.agent .exec { display: none; }
   .foot { padding: 8px 16px; border-top: 1px solid var(--line); color: var(--dim); font-size: 12px; }
+  body.agent main { grid-template-columns: minmax(0, 1fr) 14px clamp(280px, var(--rw, max(400px, 36%)), 60vw); }
   @media (max-width: 900px) {
-    main { grid-template-columns: 1fr; height: auto; }
+    main, body.agent main { grid-template-columns: 1fr; height: auto; }
+    .left { display: flex; flex-direction: column; gap: 12px; }
+    .gutter { display: none; }
+    .left { container-type: normal; }
+    .screenwrap { container-type: normal; height: auto; }
+    .screen { width: 100%; }
+    .bottom { grid-template-columns: 1fr; }
+    .bottom > .panel { max-height: 40vh; }
+    .right.agent { height: 85vh; max-height: none; }
     .right { max-height: 70vh; }
     header .tag, header .sep { display: none; }
   }
@@ -78,13 +115,15 @@
 </header>
 <main>
   <section class="left">
-    <div class="screen">
+    <div class="screenwrap"><div class="screen">
       <img id="screen" alt="游戏画面">
+      <canvas id="video" hidden></canvas>
       <div class="empty" id="noscreen">还没有画面</div>
       <div class="chip" id="chip" hidden><span class="title" id="chipTitle"></span><span class="pill" id="chipTime"></span></div>
       <div class="src" id="src"></div>
-    </div>
-    <div class="row2">
+    </div></div>
+    <div class="gutter h" id="gh" title="拖动调整画面和下面的高度；双击恢复"></div>
+    <div class="bottom">
       <div class="panel">
         <h3>日常</h3>
         <div id="daily" class="muted">读取中…</div>
@@ -93,16 +132,25 @@
         <h3>进行中的目标</h3>
         <div id="goals" class="muted">读取中…</div>
       </div>
-    </div>
-    <div class="panel exec">
-      <h3>Agent 正在执行 <span class="muted">（通过 maapilot 命令操作模拟器、调用 MAA、读账号数据）</span></h3>
-      <div id="exec"></div>
+      <div class="panel cmdpanel">
+        <h3>最近的命令</h3>
+        <div id="feedLeft"></div>
+      </div>
+      <div class="panel exec">
+        <h3>Agent 正在执行</h3>
+        <div id="exec"></div>
+      </div>
     </div>
   </section>
-  <aside class="right">
+  <div class="gutter v" id="gv" title="拖动调整左右宽度；双击恢复"></div>
+  <aside class="right" id="right">
     <div class="head"><div class="t">最近的命令</div><div class="s">只读看板，不会替你点任何东西</div></div>
     <div class="feed" id="feed"></div>
     <div class="foot" id="foot"></div>
+    <div class="agentbox">
+      <div class="bar"><b>Agent · DSH</b><span>让它操作游戏前，先把输入框下方的权限切成"完全权限"</span></div>
+      <iframe id="agentFrame" title="DSH" allow="clipboard-read; clipboard-write"></iframe>
+    </div>
   </aside>
 </main>
 <script>
@@ -151,9 +199,15 @@ function render(st) {
     $("chipTime").textContent = run.since ? `已经 ${since(run.since)}` : "进行中";
   } else chip.hidden = true;
   const sc = st.screen || {};
-  const srcText = { live: "模拟器实时画面", file: "最近一张截图（连不上模拟器）", demo: "演示画面", none: "" }[sc.source] || "";
-  $("src").textContent = [srcText, sc.at ? hm(sc.at) : ""].filter(Boolean).join(" · ");
-  $("src").title = sc.detail || "";
+  if (video.on) {
+    $("src").textContent = `实时视频 · ${video.fps} 帧/秒`;
+    $("src").title = "";
+  } else {
+    const srcText = { live: "模拟器截图", file: "最近一张截图（连不上模拟器）", demo: "演示画面", none: "" }[sc.source] || "";
+    $("src").textContent = [srcText, sc.at ? hm(sc.at) : ""].filter(Boolean).join(" · ");
+    $("src").title = [sc.detail, video.why].filter(Boolean).join("；");
+  }
+  if (!video.on && !video.trying && sc.stream && sc.stream.ready && video.can && Date.now() >= video.retryAt) startVideo();
 
   // 日常
   let dh = "";
@@ -190,8 +244,19 @@ function render(st) {
       `<span class="cmd">${esc(name || c.command)} <span class="a">${esc(name ? c.command : c.args)}</span>${c.error ? `<span class="code">${esc(c.error)}</span>` : ""}</span>` +
       `<span class="when">${hm(c.at)}${c.duration_s ? " · " + dur(c.duration_s) : ""}</span></div>`;
   }
-  $("feed").innerHTML = html || `<div class="day">还没有命令记录</div>`;
-  $("foot").textContent = `MaaPilot ${st.version || ""} · 每 2 秒刷新`;
+  const feedHtml = html || `<div class="day">还没有命令记录</div>`;
+  const ag = st.agent || {};
+  const local = ["127.0.0.1", "localhost", "[::1]", "::1"].includes(location.hostname);
+  const agentOn = ag.state === "ready" && ag.url && local;
+  document.body.classList.toggle("agent", !!agentOn);
+  $("right").classList.toggle("agent", !!agentOn);
+  if (agentOn && $("agentFrame").dataset.src !== ag.url) { $("agentFrame").dataset.src = ag.url; $("agentFrame").src = ag.url; }
+  (agentOn ? $("feedLeft") : $("feed")).innerHTML = feedHtml;
+  let agentNote = "";
+  if (ag.state === "starting") agentNote = " · DSH 启动中…";
+  else if (ag.state === "ready" && !local) agentNote = " · DSH 只能在运行看板的这台电脑上打开";
+  else if (ag.state === "failed") agentNote = " · DSH 没起来：" + (ag.detail || "");
+  $("foot").textContent = `MaaPilot ${st.version || ""} · 每 2 秒刷新${agentNote}`;
 }
 
 async function poll() {
@@ -203,10 +268,111 @@ async function poll() {
 }
 
 const img = $("screen");
-function nextFrame() { img.src = `/api/screen.jpg?${q}t=${Date.now()}`; }
+function nextFrame() { if (!video.on) img.src = `/api/screen.jpg?${q}t=${Date.now()}`; }   // 放视频时停掉截图
 img.onload = () => { $("noscreen").hidden = true; setTimeout(nextFrame, 1000); };
 img.onerror = () => setTimeout(nextFrame, 2000);
+
+// ---- 视频流：/api/stream 给 H.264（Annex B），浏览器的 WebCodecs 解码画到 canvas。
+// 解不了（浏览器不给 WebCodecs：不是 https 也不是本机地址打开的）、断了 → 退回截图，过一会儿再试。
+const video = { can: typeof VideoDecoder === "function", on: false, trying: false, retryAt: 0, why: "", fps: 0, frames: 0 };
+if (!video.can) video.why = "这个浏览器（或用局域网地址打开时）不能解码视频，用截图";
+const canvas = $("video"), ctx = canvas.getContext("2d");
+const hex2 = (b) => b.toString(16).padStart(2, "0");
+const withStart = (n) => { const b = new Uint8Array(n.length + 4); b.set([0, 0, 0, 1]); b.set(n, 4); return b; };
+const join = (arr) => { const o = new Uint8Array(arr.reduce((a, x) => a + x.length, 0)); let i = 0; for (const x of arr) { o.set(x, i); i += x.length; } return o; };
+
+async function startVideo() {
+  video.trying = true;
+  const ctl = new AbortController();
+  let dec = null, sps = null, pps = null, spsKey = "", ts = 0, gotKey = false;
+  const stop = (why) => {
+    ctl.abort();
+    try { if (dec && dec.state !== "closed") dec.close(); } catch (e) { /* 已经关了 */ }
+    const wasOn = video.on;
+    video.on = false; video.trying = false; video.why = why || ""; video.retryAt = Date.now() + 10000;
+    canvas.hidden = true;
+    if (wasOn) nextFrame();                               // 接着用截图
+  };
+  const onNal = (nal) => {
+    const type = nal[0] & 0x1f;
+    if (type === 7) { sps = nal; return; }
+    if (type === 8) { pps = nal; return; }
+    if (type !== 5 && type !== 1) return;
+    if (type === 5 && (!sps || !pps)) return;
+    if (type === 5) {
+      const key = Array.from(sps.slice(0, 16)).join(",");
+      if (!dec || key !== spsKey) {                        // 第一次、或分辨率变了（换横竖屏）：按新的参数重新配
+        if (dec && dec.state !== "closed") dec.close();
+        dec = new VideoDecoder({
+          output: (f) => {
+            if (canvas.width !== f.displayWidth || canvas.height !== f.displayHeight) { canvas.width = f.displayWidth; canvas.height = f.displayHeight; }
+            ctx.drawImage(f, 0, 0); f.close(); video.frames++;
+            if (!video.on) { video.on = true; canvas.hidden = false; $("noscreen").hidden = true; video.why = ""; if (last) render(last); }
+          },
+          error: (e) => stop("视频解码出错：" + e.message),
+        });
+        dec.configure({ codec: "avc1." + hex2(sps[1]) + hex2(sps[2]) + hex2(sps[3]), optimizeForLatency: true });
+        spsKey = key;
+      }
+      gotKey = true;
+    }
+    if (!gotKey || !dec || dec.state !== "configured") return;
+    if (dec.decodeQueueSize > 30) return;                 // 解不过来就丢帧，别越积越慢
+    const data = type === 5 ? join([withStart(sps), withStart(pps), withStart(nal)]) : withStart(nal);
+    dec.decode(new EncodedVideoChunk({ type: type === 5 ? "key" : "delta", timestamp: ts += 1, data }));
+  };
+  let pending = new Uint8Array(0), inNal = false;          // pending：还没收完的那个单元（起始码已经去掉）
+  const feed = (chunk) => {
+    const d = pending.length ? join([pending, chunk]) : chunk;
+    let start = inNal ? 0 : -1;
+    for (let i = 0; i + 3 < d.length; i++) {
+      if (d[i] === 0 && d[i + 1] === 0 && (d[i + 2] === 1 || (d[i + 2] === 0 && d[i + 3] === 1))) {
+        const len = d[i + 2] === 1 ? 3 : 4;
+        if (start >= 0 && i > start) onNal(d.subarray(start, i));
+        start = i + len; i += len - 1;
+      }
+    }
+    if (start >= 0) { pending = d.slice(start); inNal = true; } else pending = d.slice();
+  };
+  try {
+    const r = await fetch(`/api/stream?${q}`, { cache: "no-store", signal: ctl.signal });
+    if (!r.ok) { stop((await r.text()) || `视频流开不了（${r.status}）`); return; }
+    const rd = r.body.getReader();
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      feed(value);
+    }
+    stop("视频流断了，先用截图");
+  } catch (e) {
+    if (video.trying || video.on) stop("视频流断了：" + e.message);
+  }
+}
+let fpsAt = performance.now();                           // 后台页面的定时器会被浏览器放慢：按实际经过的时间算
+setInterval(() => { const now = performance.now(); video.fps = Math.round(video.frames * 10000 / Math.max(1, now - fpsAt)) / 10; video.frames = 0; fpsAt = now; if (video.on && last) render(last); }, 2000);
 setInterval(() => { if (last && last.running) render(last); }, 1000);   // 让"已经 0:57"每秒走
+// ---- 拖分隔条调区域大小
+const root = document.documentElement.style;
+for (const [k, v] of [["rw", localStorage.getItem("maapilot.ui.rw")], ["bh", localStorage.getItem("maapilot.ui.bh")]]) if (v) root.setProperty("--" + k, v);
+function gutter(el, key, size) {
+  el.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    el.classList.add("on"); document.body.classList.add("dragging");
+    const move = (ev) => root.setProperty("--" + key, size(ev) + "px");
+    const up = () => {
+      el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+      el.classList.remove("on"); document.body.classList.remove("dragging");
+      const v = root.getPropertyValue("--" + key); if (v) localStorage.setItem("maapilot.ui." + key, v);
+    };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  });
+  el.addEventListener("dblclick", () => { root.removeProperty("--" + key); localStorage.removeItem("maapilot.ui." + key); });
+}
+const clamp = (v, lo, hi) => Math.round(Math.max(lo, Math.min(hi, v)));
+gutter($("gv"), "rw", (e) => { const r = document.querySelector("main").getBoundingClientRect(); return clamp(r.right - 20 - e.clientX - 7, 280, r.width - 40 - 14 - 360); });
+gutter($("gh"), "bh", (e) => { const r = document.querySelector(".left").getBoundingClientRect(); return clamp(r.bottom - e.clientY - 7, 110, r.height - 14 - 160); });
+
 poll(); nextFrame();
 </script>
 </body>
