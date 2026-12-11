@@ -71,6 +71,28 @@ def prune_debug(keep: int = DEBUG_KEEP) -> None:
         pass
 
 
+_EXTRAS: dict[str, dict] = {}
+
+
+def emulator_extras(conn: Connection) -> dict:
+    """这个模拟器有没有自己的截图接口（MuMu 12+ 的共享内存截图，MAA 也用它）：有 → MaaFramework 的控制器设置
+    （`{"extras": {"mumu": {"enable", "path", "index"}}}`，由 MaaFramework 找模拟器时给出，不用手写安装路径）；
+    没有、找不到、出错 → {}（照旧 adb 截图）。一个进程里每个地址只找一次（约 0.5 秒）。
+    12-11 真机（MuMu）：adb 截图一张约 310 毫秒，这个接口约 15 毫秒；连接也从 1.5 秒变成 0.2 秒。"""
+    if conn.address in _EXTRAS:
+        return _EXTRAS[conn.address]
+    cfg: dict = {}
+    try:
+        for d in Toolkit.find_adb_devices():
+            if d.address == conn.address and isinstance(d.config, dict) and d.config.get("extras"):
+                cfg = d.config
+                break
+    except Exception:                                  # noqa: BLE001 - 找不到就照旧用 adb 截图
+        cfg = {}
+    _EXTRAS[conn.address] = cfg
+    return cfg
+
+
 class Game:
     def __init__(self, debug: bool = True, conn: Connection | None = None, *, ocr: bool = True,
                  readonly: bool = False):
@@ -84,12 +106,17 @@ class Game:
         paths.DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         Toolkit.init_option(str(paths.DEBUG_DIR))
         Tasker.set_stdout_level(LoggingLevelEnum.Off)   # MaaFramework 的日志只写进 DEBUG_DIR/maa.log，不刷到命令输出里
+        methods = MaaAdbScreencapMethodEnum.RawWithGzip | MaaAdbScreencapMethodEnum.Encode
+        extras = emulator_extras(conn)
+        if extras:                                     # MuMu 等：模拟器自己的截图接口（共享内存），比 adb 截图快约 20 倍
+            methods |= MaaAdbScreencapMethodEnum.EmulatorExtras
         self.ctrl = AdbController(
             conn.adb,
             conn.address,
-            screencap_methods=MaaAdbScreencapMethodEnum.RawWithGzip | MaaAdbScreencapMethodEnum.Encode,
+            screencap_methods=methods,
             input_methods=(MaaAdbInputMethodEnum.Null if readonly
                            else MaaAdbInputMethodEnum.Maatouch | MaaAdbInputMethodEnum.AdbShell),
+            config=extras or None,
         )
         self.readonly = readonly
         self.ctrl.set_screenshot_target_short_side(REF_H)  # MaaFw scales screenshots and maps clicks back
