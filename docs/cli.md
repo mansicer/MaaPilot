@@ -78,6 +78,7 @@
 | `daily unschedule` | 否（删 v0.1 留下的 crontab 行 / Windows 任务） | 放行 |
 | `host status` / `host install <claude\|codex>` | 否（`install codex` 改 Codex 的用户设置） | 放行 |
 | `report show / latest / list / write` | 否 | 放行 |
+| `ui [--host H] [--port P] [--open] [--demo <文件夹>]` | 只读截图，**不拿锁**（给用户开的看板，agent 一般不用跑） | 放行 |
 
 权限规则是 `maapilot` 整个放行、只列例外，表里没列的新命令也放行。
 "放行"的命令不弹确认；"询问"的（`guard allow`，还有开发用的 `dev`）每次都弹宿主的确认（Claude Code 的 `ask`、Codex 的 `prompt`）。
@@ -1188,6 +1189,18 @@ Codex 看 `$CODEX_HOME/config.toml` 的 `[projects."<路径>"] trust_level`（�
 | `no_codex` | 5 | 找不到 codex |
 | `codex_config_unreadable` | 5 | Codex 的 config.toml 读不了（TOML 写错） |
 | `codex_untrusted` | 2 | 用户在 Codex 里明确没信任这个文件夹 |
+
+## ui —— 只读看板（原型）
+
+给用户在浏览器里看的：`maapilot ui` 在本机起一个网页服务（默认 `http://127.0.0.1:8790/`），一直跑到 Ctrl+C。看板上有：
+游戏画面（每秒一帧，只读连接截图，不拿锁；连不上模拟器时显示最近一张截图文件）、正在用模拟器的命令（锁的持有者和当前步骤）、
+最近的命令（`private/log/` 的命令记录）、日常（正在跑的步骤、没收尾的）、进行中的目标。只读：不点、不改任何东西。
+
+- `--host`：默认只监听本机。改成别的地址（比如 `0.0.0.0` 给手机看）时自动生成一个口令，终端里打印的地址带着它，不带口令的请求一律 403。
+- `--demo <文件夹>`：不连模拟器，循环播放文件夹里的截图（开发、演示用）。
+- 退出后 `data`：`{url, stopped, ran_s}`。
+
+这是 agent 用不到的命令：用户想在浏览器里看进度时，告诉他在终端里跑 `maapilot ui --open`。
 
 ## private/ 文件
 
