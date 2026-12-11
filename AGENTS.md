@@ -77,7 +77,6 @@ harness 没有一次性定时、或一次性的不可靠的，改用每天重复
 | 任务失败、游戏卡住、掉线、界面不对 | `maapilot-recovery` |
 | 重新设置、换模拟器 | `maapilot-setup` |
 | 想反馈问题、这个不好用、给开发者提建议 | `maapilot-feedback` |
-| 打开看板、在网页上看实时画面、看板里的 DSH 没有某个模型 / 起不来、改看板设置 | `maapilot-ui` |
 
 一件事常要几个 skill 配合（例如练干员先 `maapilot-goals` 再 `maapilot-training`）。出错时你本来就在场，当场按 `maapilot-recovery` 处理。
 

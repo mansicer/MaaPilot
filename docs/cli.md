@@ -78,7 +78,7 @@
 | `daily unschedule` | 否（删 v0.1 留下的 crontab 行 / Windows 任务） | 放行 |
 | `host status` / `host install <claude\|codex>` | 否（`install codex` 改 Codex 的用户设置） | 放行 |
 | `report show / latest / list / write` | 否 | 放行 |
-| `ui [--host H] [--port P] [--open] [--fps N] [--agent dsh\|none] [--agent-port P] [--agent-patch F] [--demo <文件夹>]` | 只读视频流 / 截图，**不拿锁**；右侧嵌 DSH 网页版（给用户开的看板，agent 一般不用跑） | 放行 |
+| `monitor [--host H] [--port P] [--fps N] [--idle-exit S] [--demo <文件夹>]` | 只读看板的数据后端（视频流 / 截图 / 状态），**不拿锁**；DSH 插件在侧栏「游戏画面」里按需启动它（agent 一般不用跑） | 放行 |
 
 权限规则是 `maapilot` 整个放行、只列例外，表里没列的新命令也放行。
 "放行"的命令不弹确认；"询问"的（`guard allow`，还有开发用的 `dev`）每次都弹宿主的确认（Claude Code 的 `ask`、Codex 的 `prompt`）。
@@ -1190,32 +1190,16 @@ Codex 看 `$CODEX_HOME/config.toml` 的 `[projects."<路径>"] trust_level`（�
 | `codex_config_unreadable` | 5 | Codex 的 config.toml 读不了（TOML 写错） |
 | `codex_untrusted` | 2 | 用户在 Codex 里明确没信任这个文件夹 |
 
-## ui —— 只读看板（原型）
+## monitor —— 只读看板的数据后端（DSH「游戏画面」用）
 
-给用户在浏览器里看的：`maapilot ui` 在本机起一个网页服务（默认 `http://127.0.0.1:8790/`），一直跑到 Ctrl+C。看板上有：
-游戏画面、正在用模拟器的命令（锁的持有者和当前步骤）、
-最近的命令（`private/log/` 的命令记录）、日常（正在跑的步骤、没收尾的）、进行中的目标。只读：不点、不改任何东西。
+`maapilot monitor` 在本机起一个只给数据的服务（默认 `http://127.0.0.1:8790/`），不出网页；DSH 的 MaaPilot 插件（`plugins/dsh`）从这里取数据、画「游戏画面」面板，
+打开标签时由插件按需启动（带 `--idle-exit 600`），所以 agent 一般不用跑它。只读：不点、不改任何东西，不拿锁。
 
-游戏画面首选视频流：用 scrcpy 的服务端在模拟器里编 H.264（不开控制通道、不开声音，只看不点），网页用浏览器的 WebCodecs 解码。
-scrcpy 服务端第一次用时从它的 GitHub 发布页下载到 `.tools/scrcpy/`，和程序里写死的 sha256 对过才用；每位观看者一路流（最多 3 路），
-有人在看时停掉截图。下载不了、模拟器上起不来、浏览器不能解码视频（不是本机地址、也不是 https 打开时浏览器不给 WebCodecs）、
-流断了：退回截图（每秒一帧，只读连接，不拿锁；连不上模拟器时显示最近一张截图文件），断了的 10 秒后再试视频流。
-MuMu 实测：每秒 10 帧模拟器多用约 0.1 个核，30 帧约 0.45 个核。
-
-右侧是 agent：看板在后台起 DSH 网页版（`dsh web --no-open --port 0`，工作目录是项目根目录），把它的页面嵌在右侧，
-用户在看板里直接和 agent 对话、让它干活（agent 照旧通过 `maapilot` 命令操作，规矩不变）；这时"最近的命令"挪到左下。
-DSH 网页版只监听本机，所以只有在运行看板的这台电脑上用本机地址打开时才嵌；没装 DSH、起不来、用局域网地址打开时右侧是最近的命令。
-看板停止时连 DSH 一起停。模型用 DSH 网页版自己的配置（`~/.dsh/profiles/web`），看板不碰凭据。
-
-- `--fps N`：视频流每秒几帧（默认 10）；`0` 不用视频流、只截图。
-- `--agent dsh|none`：右侧嵌哪个 agent（默认 `dsh`，没装就不嵌）。
-- `--agent-port P`：DSH 网页版的端口（默认 8791）。固定端口是为了下次打开看板还接着上次的对话：DSH 把当前对话记在浏览器里，浏览器按端口分开记。端口被占用时这次换随机端口，看板底部会提示；`0` 表示总用随机端口。
-- `--agent-patch F`：DSH 网页版额外叠加的配置层（`dsh web --patch`），可写多次；不写就用 config.yaml 的 `ui.agent_patches`。你平时的 DSH 网页版如果靠 `--patch` 加了模型（自己的中转、默认模型），看板里的 DSH 要叠上同样的文件才有这些模型；密钥照旧由 DSH 从它自己的 `.env` 读。找不到的文件这次跳过，看板底部会提示。
-- `--host`：默认只监听本机，只认本机地址的 Host（挡 DNS 重绑定）。改成别的地址（比如 `0.0.0.0` 给手机看）时自动生成一个口令，终端里打印的地址带着它，不带口令的请求一律 403。
-- `--demo <文件夹>`：不连模拟器，循环播放文件夹里的截图（开发、演示用）。
-- 退出后 `data`：`{url, stopped, ran_s}`。
-
-这是 agent 用不到的命令：用户想在浏览器里看进度时，告诉他在终端里跑 `maapilot ui --open`。
+- `GET /api/state`：正在用模拟器的命令、日常、进行中的目标、最近的命令、画面来源（JSON）。
+- `GET /api/screen.jpg`：最新一帧截图；`GET /api/stream`：实时视频流（H.264），开不了时 503，面板退回截图。
+- `--fps N`：视频每秒几帧（默认 30；`0` 只截图）。`--idle-exit S`：这么多秒没人访问就自己停（默认 0，不停）。
+  `--host`：默认只监听本机。`--demo <文件夹>`：不连模拟器，循环播放文件夹里的截图。
+- 第一次用视频时会联网下载一个小组件到 `.tools/scrcpy/`。同一个端口只能开一个：第二个返回 `port_busy`（退出码 2）。退出后 `data`：`{url, stopped, ran_s}`。
 
 ## private/ 文件
 

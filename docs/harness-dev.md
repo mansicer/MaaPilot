@@ -113,6 +113,10 @@
 
 - 11-09（DSH 0.2.2-rc.1，Windows PowerShell 5.1，没装 pwsh 7）：在项目文件夹里跑一次 headless，会话记录里 `AGENTS.md` 全文注入（`CLAUDE.md` 也注入了），10 个 maapilot skills 都加载了，默认模型 `deepseek-flash`。
   `dsh web` 卡在"预览版说明"弹窗（点继续报保存不了确认状态，重启也一样）；命令行版不共用桌面版的 DeepSeek 账号登录。
+- 12-11（DSH 0.2.3-alpha.4）：`dsh web` 不再卡弹窗、能正常用；模型下拉框里有"DeepSeek 账号"一组，网页版也能用 DeepSeek 账号登录。
+- 12-12（DSH 0.2.3-alpha.4，Windows，MuMu）：「游戏画面」插件（`plugins/dsh`）在桌面版和网页版都装上、打开标签自动启动 `maapilot monitor`；
+  视频约 28–30 帧/秒，切走标签后不再发请求，DSH 退出时后端跟着停。插件的界面代码（`lib/client.js`）、profile 的 `cordis.patch.yml` 改了会热更新；
+  服务端代码（`lib/index.js`）和装、卸插件要重启 DSH。
 - 待实测（桌面版）：
   - 桌面版的真实对话里 `/maapilot-setup` 能不能直接用；
   - PowerShell 里 `.venv\Scripts\maapilot.exe` 能直接跑、中文输出不乱码；

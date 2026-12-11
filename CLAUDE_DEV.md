@@ -44,6 +44,7 @@ MaaPilot/
   docs/                   命令说明（cli.md）；各 harness 的说明（harnesses/：README.md 通用，<名字>.md 各一份）；
                           开发文档（cli-dev.md、harness-dev.md，用户的 agent 不读）
   templates/<harness>/    要用户改 harness 自己配置时的片段（有才建）
+  plugins/<harness>/      装进 harness 里运行的插件（有才建）：dsh/ 是 DSH 侧栏的「游戏画面」，数据从 maapilot monitor 取
 ```
 
 - 代码：`maapilot/tools/`（工具命令）、`maapilot/flows/`（目标、日常）、`maapilot/crew/`（设备与 MAA，旧项目搬来的）、`maapilot/knowledge/`（游戏数据）。
