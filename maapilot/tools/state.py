@@ -414,6 +414,37 @@ def cmd_sanity(args):
     return out
 
 
+def _op_details(g, pr, name: str, skills: int) -> tuple[dict, list[str]]:
+    """基础练度已读到。附加识别失败时保留确认过的部分，不掩盖设备和文件错误。"""
+    from maapilot.crew import opmodules, upgrade
+    from maapilot.flows._common import rel
+    pr.stage = "核对专精和当前模组"
+    mastery = [None] * skills
+    module = None
+    details = {}
+    try:
+        try:
+            mastery, module = upgrade.read_details(g, name, skills)
+        finally:
+            details["shot"] = rel(g.save(f"state_op_{name}"))
+        pr.stage = "核对已解锁模组"
+        modules, shots = opmodules.read_modules(g, name, module)
+    except (RuntimeError, ValueError, TimeoutError) as e:
+        if "shot" not in details or not g.ctrl.connected:
+            raise
+        mastery = getattr(e, "mastery", mastery)
+        modules = getattr(e, "modules", None)
+        shots = getattr(e, "module_shots", [])
+        details["detail_error"] = f"{pr.stage}：{e}"
+    details.update(mastery=mastery, equipped_module=module, modules=modules, module_shots=[rel(s) for s in shots])
+    unread = []
+    if len(mastery) != skills or None in mastery:
+        unread.append("专精")
+    if modules is None or any(m["level"] is None for m in modules):
+        unread.append("模组")
+    return details, unread
+
+
 def cmd_op(args):
     """读一名干员的精英化、等级、技能等级（进干员页看，不点任何会花东西的按钮）。"""
     from maapilot.flows._common import check_operator, rel, run_shortcut
@@ -423,24 +454,13 @@ def cmd_op(args):
         from maapilot.crew import upgrade as up
         pr.stage = "进干员页读练度"
         cur = up.read_operator(g, args.name, readonly=True)
-        details = {}
         full = getattr(args, "full", False)
-        unread = [] if full and cur["elite"] in (0, 1) else ["专精", "模组"]
         try:
             if full and cur["elite"] == 2:
-                from maapilot.crew import opmodules
-                mastery, module = up.read_details(g, args.name, info["skills"])
-                shot = g.save(f"state_op_{args.name}")
-                pr.stage = "核对已解锁模组"
-                modules, shots = opmodules.read_modules(g, args.name, module)
-                details = {"mastery": mastery, "equipped_module": module, "modules": modules,
-                           "module_shots": [rel(s) for s in shots]}
-                if len(mastery) == info["skills"] and None not in mastery:
-                    unread.remove("专精")
-                if modules is not None and all(m["level"] is not None for m in modules):
-                    unread.remove("模组")
+                details, unread = _op_details(g, pr, args.name, info["skills"])
             else:
-                shot = g.save(f"state_op_{args.name}")
+                details = {"shot": rel(g.save(f"state_op_{args.name}"))}
+                unread = [] if full and cur["elite"] in (0, 1) else ["专精", "模组"]
         finally:
             up.leave_list_unfiltered(g)
         if cur["elite"] is not None:                     # 现场读到的：森空岛滞后时补上（live_box）
@@ -450,7 +470,7 @@ def cmd_op(args):
                             mastery={i: m for i, m in enumerate(details.get("mastery", []), 1) if m is not None},
                             modules={m["type"]: m["level"] for m in details.get("modules") or [] if m["level"] is not None})
         return {"name": args.name, "rarity": info.get("rarity"), "elite": cur["elite"], "level": cur["level"],
-                "skill_level": cur["skill"], "at": common.iso(), "shot": rel(shot),
+                "skill_level": cur["skill"], "at": common.iso(),
                 **details, "unread": unread + ([] if cur["level"] is not None else ["等级"])
                 + ([] if cur["skill"] is not None or not info.get("skills") else ["技能等级"])}
 

@@ -11,7 +11,7 @@
 只列事实（缺谁、差多少），不判断"打不打得过"。"差距 0"不等于满足要求：没核对到的（读不到的项、作业没写要求的干员）列在
 `unchecked`，`meets` 只有人都有、没有差距、也没有没核对到的才是 true。
 
-作业里 requirements 的写法（MAA 作业协议）：skill_level 1–7 是技能等级，8–10 是专精 1–3；module 1 χ、2 γ、3 α、4 Δ、5 β，0 / -1 不要求；
+作业里 requirements 的写法（MAA 作业协议）：skill_level 1–7 是技能等级，8–10 是专精 1–3；module 1 χ、2 γ、3 α、4 Δ、5 β，0 不使用模组，-1 不指定；
 potentiality 从 1 数。联网走 `http_get_json`，测试里换成假的。契约见 docs/cli.md「copilot」。
 """
 from __future__ import annotations

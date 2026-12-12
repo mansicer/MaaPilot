@@ -449,7 +449,11 @@ def read_details(g: Game, name: str, skills: int) -> tuple[list[int | None], dic
     """Read mastery and the equipped module from the same operator-page frame."""
     img = g.screencap()
     mastery = [_read_mastery(img, x, y) for x, y in MASTERY_TOP[:skills]]
-    return mastery, opmodules.read_equipped(g, img, name)
+    try:
+        return mastery, opmodules.read_equipped(g, img, name)
+    except Exception as e:
+        e.mastery = mastery
+        raise
 
 
 def read_operator(g: Game, name: str, *, readonly: bool = False) -> dict:

@@ -388,7 +388,7 @@ maa 报成功（退出码 0）而输出里认不出程序要读的行时（`maa 
             "unknown_count": 0, "unchecked": [], "meets": false}]}
 ```
 
-- `required` 是作业的 `requirements`（`skill_level` 1–7 是技能等级、8–10 是专精 1–3；`module` 1 χ/X、2 γ/Y、3 α/A、4 Δ/D、5 β/B；`potentiality` 从 1 数）。
+- `required` 是作业的 `requirements`（`skill_level` 1–7 是技能等级、8–10 是专精 1–3；`module` -1 不指定、0 不使用模组、1 χ/X、2 γ/Y、3 α/A、4 Δ/D、5 β/B，见 [MAA 战斗流程协议](https://docs.maa.plus/zh-cn/protocol/copilot-schema.html)；`potentiality` 从 1 数）。
 - 指定模组就核对该类型是否已解锁；有 `module_level`（1–3）再核对最低等级。明确未解锁或等级不足列入 `gaps`，只读到其他类型或无法确认列入 `unknown`。
   `lower_bound: true` 表示至少达到该等级；要求更高时只列为未知，按需用 `state op <干员> --full` 补读。
   当前装备不影响判断；自有干员由 MAA 编队时选择模组。作业说明里另写的等级由 agent 对照，不从说明文字自动提取。
@@ -519,6 +519,7 @@ OperBox 读不到技能等级、专精、模组：接了森空岛就用 `state s
 `equipped_module` 只说明当前装备（原始证章为 `{"type":"original","level":0}`），不缓存装备选择。读到的专精和模组等级记入现场练度，供作业核对、算材料和检查目标进度复用。
 `unread` 列出没读全的项。加 `--full` 时精二以前不列专精、模组；精二干员的数据表明确没有模组时返回 `modules: []`，不算漏读。缺表且未读到时仍是 null。
 `shot` 是干员页，`module_shots` 是查看过的模组管理页截图。补读后可直接再查 `copilot show`，无需刷新干员清单。
+`--full` 在基础练度已读到、附加识别出错时仍可成功返回，`detail_error` 写明出错环节和原因。已确认的读数照常记入现场练度，只对照截图补查 `unread` 里的项。
 `state op` 做不成退出码 1（`shortcut_failed`，带 `stage`、`shot`）。
 识别失败退出码 1（`depot_failed` / `box_failed` / `sanity_failed`，后者 `data.shot` 是截图）。
 程序里 `maapilot.tools.state.read_depot()` / `read_box()` 是不拿锁的版本。

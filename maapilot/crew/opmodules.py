@@ -155,15 +155,19 @@ def _management_frame(g: Game):
     return None
 
 
-def _inspect(g: Game, name: str, entries: list[dict], levels: dict[str, int]) -> list:
+def _inventory(types: list[str], levels: dict[str, int]) -> list[dict]:
+    return [{"type": t, "level": levels.get(t), "unlocked": levels[t] > 0 if t in levels else None}
+            for t in types]
+
+
+def _inspect(g: Game, name: str, entries: list[dict], levels: dict[str, int], shots: list) -> None:
     missing = {m["typeName2"] for m in entries} - levels.keys()
     if not missing:
-        return []
+        return
     button = g.find(*MANAGE)
     if not button or not (1160 <= button.center[0] <= 1235 and 560 <= button.center[1] <= 595):
-        return []
+        return
     g.tap_hit(button, delay=1.2)
-    shots = []
     entered = False
     try:
         # 选中行不一定在首屏。只在核对过的管理页上滑动。
@@ -176,8 +180,10 @@ def _inspect(g: Game, name: str, entries: list[dict], levels: dict[str, int]) ->
                     entered = False  # 已经回到详情页，不再按返回
                 break
             entered = True
-            hits = g.ocr(CARDS_ROI, img=img)
-            shots.append(g.save(f"state_modules_{name}"))
+            try:
+                hits = g.ocr(CARDS_ROI, img=img)
+            finally:
+                shots.append(g.save(f"state_modules_{name}"))
             cards = _cards(img, hits, entries)
             for kind in missing.intersection(cards):
                 levels[kind] = cards[kind]
@@ -191,7 +197,6 @@ def _inspect(g: Game, name: str, entries: list[dict], levels: dict[str, int]) ->
                 g.wait(*MANAGE, timeout=oplist.BACK_TIMEOUT, overlays=False)
             except TimeoutError:
                 pass  # 不盲按第二次。保留已读卡片，state op 随后统一导航回列表清筛选。
-    return shots
 
 
 def read_modules(g: Game, name: str, equipped: dict | None) -> tuple[list[dict] | None, list]:
@@ -204,8 +209,15 @@ def read_modules(g: Game, name: str, equipped: dict | None) -> tuple[list[dict] 
         levels[kind] = equipped["level"]
         if kind not in types:
             types.append(kind)
-    shots = _inspect(g, name, entries or [], levels)
-    modules = [{"type": t, "level": levels.get(t), "unlocked": levels[t] > 0 if t in levels else None}
-               for t in types]
     # 表里明确没有模组返回 []；没有表且详情页也没读出则为未知。
-    return (modules if entries is not None or modules else None), shots
+    if not types:
+        return ([] if entries is not None else None), []
+    shots = []
+    try:
+        _inspect(g, name, entries or [], levels, shots)
+    except Exception as e:
+        # 进管理页、翻页或返回失败时，仍能拿到前面已确认的卡片和截图。
+        e.modules = _inventory(types, levels)
+        e.module_shots = shots
+        raise
+    return _inventory(types, levels), shots

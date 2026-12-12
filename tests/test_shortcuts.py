@@ -177,6 +177,96 @@ def test_state_op_full_caches_inventory_not_selection(capsys, monkeypatch):
     assert result["have"] and not result["gaps"] and not result["unknown"]
 
 
+@pytest.fixture
+def full_op(monkeypatch):
+    from maapilot.flows import _common
+    g = Mock()
+    g.save.side_effect = lambda name: paths.DEBUG_DIR / f"{name}.jpg"
+    g.ctrl.connected = True
+    monkeypatch.setattr(core, "Game", lambda: g)
+    monkeypatch.setattr(_common, "check_operator", lambda name: {"skills": 3})
+    monkeypatch.setattr(upgrade, "read_operator", Mock(return_value={"elite": 2, "level": 90, "skill": 7}))
+    monkeypatch.setattr(upgrade, "_read_mastery", Mock(side_effect=[0, 3, 2]))
+    monkeypatch.setattr(upgrade.opmodules, "read_equipped", Mock(return_value=None))
+    monkeypatch.setattr(upgrade, "leave_list_unfiltered", Mock())
+    return g
+
+
+@pytest.mark.parametrize("stage", ["details", "modules"])
+def test_full_op_optional_failure_keeps_confirmed_readings(capsys, monkeypatch, full_op, stage):
+    from maapilot.tools import live_box
+    live_box.record("泥岩", source="state op", modules={"Y": 3})
+    failure = RuntimeError("OCR failed")
+    if stage == "details":
+        monkeypatch.setattr(upgrade, "read_details", Mock(side_effect=failure))
+    else:
+        monkeypatch.setattr(upgrade.opmodules, "read_modules", Mock(side_effect=failure))
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    data = out["data"]
+    assert code == 0 and data["skill_level"] == 7 and data["shot"].endswith("state_op_泥岩.jpg")
+    assert "OCR failed" in data["detail_error"]
+    assert data["unread"] == (["专精", "模组"] if stage == "details" else ["模组"])
+    cached = live_box.load()["泥岩"]
+    assert (cached["elite"], cached["level"], cached["skill_level"]) == (2, 90, 7)
+    assert cached["modules"] == {"Y": 3}
+    assert cached.get("mastery") == (None if stage == "details" else {"1": 0, "2": 3, "3": 2})
+    upgrade.leave_list_unfiltered.assert_called_once_with(full_op)
+
+
+def test_full_op_second_page_failure_keeps_first_page(capsys, monkeypatch, full_op):
+    from maapilot.crew import opmodules
+    from maapilot.tools import live_box
+    monkeypatch.setattr(opmodules, "_entries", lambda name: [{"typeName2": "X"}, {"typeName2": "Y"}])
+    monkeypatch.setattr(opmodules, "_cards", lambda *a: {"X": 2})
+    full_op.find.return_value = SimpleNamespace(center=(1195, 578))
+    full_op.ocr.side_effect = [[], RuntimeError("OCR failed")]
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    data = out["data"]
+    assert code == 0 and data["unread"] == ["模组"]
+    assert [m["level"] for m in data["modules"]] == [2, None]
+    assert len(data["module_shots"]) == 2
+    assert live_box.load()["泥岩"]["modules"] == {"X": 2}
+    full_op.back.assert_called_once()
+    upgrade.leave_list_unfiltered.assert_called_once_with(full_op)
+
+
+def test_full_op_management_button_error_keeps_equipped_type(capsys, monkeypatch, full_op):
+    from maapilot.tools import live_box
+    monkeypatch.setattr(upgrade.opmodules, "_entries", lambda name: [{"typeName2": "X"}, {"typeName2": "Y"}])
+    upgrade.opmodules.read_equipped.return_value = {"type": "Y", "level": 2}
+    full_op.find.side_effect = RuntimeError("OCR failed")
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    assert code == 0 and out["data"]["unread"] == ["模组"]
+    assert [m["level"] for m in out["data"]["modules"]] == [None, 2]
+    assert live_box.load()["泥岩"]["modules"] == {"Y": 2}
+    full_op.tap_hit.assert_not_called()
+
+
+def test_full_op_equipped_ocr_failure_keeps_mastery(capsys, full_op):
+    from maapilot.tools import live_box
+    upgrade._read_mastery.side_effect = [0, 3, None]
+    upgrade.opmodules.read_equipped.side_effect = RuntimeError("OCR failed")
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    assert code == 0 and out["data"]["unread"] == ["专精", "模组"]
+    assert out["data"]["mastery"] == [0, 3, None]
+    assert live_box.load()["泥岩"]["mastery"] == {"1": 0, "2": 3}
+
+
+@pytest.mark.parametrize("stage", ["basic", "disconnect", "connection_error"])
+def test_full_op_does_not_hide_read_or_device_failure(capsys, full_op, stage):
+    if stage == "basic":
+        upgrade.read_operator.side_effect = RuntimeError("OCR failed")
+    elif stage == "disconnect":
+        full_op.ctrl.connected = False
+        full_op.screencap.side_effect = RuntimeError("no image")
+    else:
+        full_op.screencap.side_effect = ConnectionError("offline")
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    assert code == 1 and out["error"]["code"] == "shortcut_failed"
+    if stage != "basic":
+        upgrade.leave_list_unfiltered.assert_called_once_with(full_op)
+
+
 @pytest.mark.parametrize("text,want", [
     ("RANK 1", 1), ("RANK7", 7), ("RANK|", 1), ("RANK 丨", 1), ("RANK S", 5), ("RANK G", 6),
     ("RANK 0", None), ("RANK 8", None), ("RANK 10", None), ("RANKING", None), ("RANK T", None), ("RANK Z", None),
@@ -217,8 +307,8 @@ def test_module_page_retry_and_cleanup(monkeypatch, marks, on_detail, want, back
     g.find_word.side_effect = marks
     monkeypatch.setattr("time.sleep", lambda _: None)
     monkeypatch.setattr(opmodules, "_cards", Mock(side_effect=[{"X": 2}, {"Y": 1}]))
-    levels = {}
-    shots = opmodules._inspect(g, "泥岩", [{"typeName2": "X"}, {"typeName2": "Y"}], levels)
+    levels, shots = {}, []
+    opmodules._inspect(g, "泥岩", [{"typeName2": "X"}, {"typeName2": "Y"}], levels, shots)
     assert len(shots) == marks.count(True) and levels == want
     assert g.back.call_count == backs and g.swipe.call_count == int(bool(want))
     assert g.wait.call_count == backs
@@ -230,8 +320,8 @@ def test_module_page_return_timeout_does_not_discard_cards(monkeypatch):
     g.find.return_value = SimpleNamespace(center=(1195, 578))
     g.wait.side_effect = TimeoutError()
     monkeypatch.setattr(opmodules, "_cards", lambda *a: {"X": 3})
-    levels = {}
-    shots = opmodules._inspect(g, "泥岩", [{"typeName2": "X"}], levels)
+    levels, shots = {}, []
+    opmodules._inspect(g, "泥岩", [{"typeName2": "X"}], levels, shots)
     assert levels == {"X": 3} and len(shots) == 1
     g.back.assert_called_once()
     g.swipe.assert_not_called()
@@ -243,7 +333,7 @@ def test_module_page_returns_after_ocr_exception():
     g.find.return_value = SimpleNamespace(center=(1195, 578))
     g.ocr.side_effect = RuntimeError("OCR failed")
     with pytest.raises(RuntimeError, match="OCR failed"):
-        opmodules._inspect(g, "泥岩", [{"typeName2": "X"}], {})
+        opmodules._inspect(g, "泥岩", [{"typeName2": "X"}], {}, [])
     g.back.assert_called_once()
     g.swipe.assert_not_called()
 
