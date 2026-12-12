@@ -22,8 +22,12 @@ const DSH=`/maapilot/_dsh/`;
 const POLL_MS=2000;
 const SCHED_MS=30000;
 const PANELS_MS=15000;
-/** Below the 16:9 screen at full width, at least this much height left → show the info panels. */
+/** Below the 16:9 screen at full width, at least this much height left → panels under it (`stack`). */
 const INFO_MIN=160;
+/** Beside a screen as tall as the tab, at least this much width left → panels to its right (`side`). */
+const SIDE_MIN=240;
+/** Otherwise shrink the screen to leave INFO_MIN for the panels, as long as it stays at least this tall (`shrink`). */
+const SCREEN_MIN_H=110;
 const FETCH={cache:`no-store`,credentials:`same-origin`};
 
 const P=`dsh-maapilot-`;
@@ -31,7 +35,10 @@ const cx=(...names)=>names.filter(Boolean).map(n=>P+n).join(` `);
 
 const STYLE_ID=`dsh-maapilot-style`;
 const CSS=`.dsh-maapilot-root{position:relative;display:flex;flex-direction:column;flex:auto;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background:#000;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}
-.dsh-maapilot-root.dsh-maapilot-tall{background:var(--dsw-alias-bg-base)}
+.dsh-maapilot-root.dsh-maapilot-with{background:var(--dsw-alias-bg-base)}
+.dsh-maapilot-root.dsh-maapilot-side{flex-direction:row}
+.dsh-maapilot-side .dsh-maapilot-info{flex:none;width:clamp(240px,38%,420px)}
+.dsh-maapilot-shrink .dsh-maapilot-wrap{flex:none;height:calc(100% - ${INFO_MIN}px)}
 .dsh-maapilot-wrap{flex:auto;width:100%;min-height:0;container-type:size;display:flex;justify-content:center;align-items:center}
 .dsh-maapilot-tall .dsh-maapilot-wrap{flex:none;container-type:normal}
 .dsh-maapilot-screen{position:relative;overflow:hidden;background:#000;aspect-ratio:16/9;width:min(100cqw,100cqh*16/9)}
@@ -86,6 +93,17 @@ h3+.dsh-maapilot-goal{border-top:0}
 .dsh-maapilot-msg button{padding:4px 12px;background:var(--dsw-alias-bg-layer-1)}
 .dsh-maapilot-ask:hover{border-color:var(--dsw-alias-label-tertiary)}
 .dsh-maapilot-asks{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.dsh-maapilot-alerts{flex:none;display:flex;flex-direction:column;gap:6px}
+.dsh-maapilot-alert{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--dsw-radius-sm);border:.5px solid rgba(239,68,68,.55);background:rgba(239,68,68,.12);font-size:12px;line-height:1.5;text-align:left;font-family:inherit;color:var(--dsw-alias-label-primary)}
+.dsh-maapilot-alert.dsh-maapilot-click:hover{background:rgba(239,68,68,.2)}
+.dsh-maapilot-alert::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:#ef4444}
+.dsh-maapilot-achip{position:absolute;right:6px;top:6px;font-size:11px;line-height:1.5;padding:1px 8px;border-radius:6px;border:0;background:rgba(220,38,38,.85);color:#fff;font-family:inherit;max-width:calc(100% - 12px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsh-maapilot-achip.dsh-maapilot-click:hover{background:rgba(220,38,38,1)}
+.dsh-maapilot-goal-h{display:flex;align-items:baseline;gap:8px}
+.dsh-maapilot-goal-h .dsh-maapilot-goal-t{flex:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-maapilot-pct{flex:none;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.dsh-maapilot-bar{height:4px;border-radius:2px;background:var(--dsw-alias-border-l2);margin:4px 0 3px;overflow:hidden}
+.dsh-maapilot-bar>i{display:block;height:100%;border-radius:2px;background:var(--dsw-alias-brand,#4d6bfe)}
 .dsh-maapilot-click{cursor:pointer;border-radius:4px}
 .dsh-maapilot-click:hover{background:var(--dsw-alias-bg-base)}`;
 
@@ -132,7 +150,7 @@ const NAMES={
   "copilot find":`查找作业`,"copilot show":`查看作业`,
 };
 // Commands not listed above: a name for their group, else a generic one (never the raw command).
-const GROUPS={stronghold:`卫戍协议`,input:`界面操作`,screen:`查看画面`,goals:`目标`,feedback:`提交反馈`,news:`官方公告`,
+const GROUPS={input:`界面操作`,screen:`查看画面`,goals:`目标`,feedback:`提交反馈`,news:`官方公告`,
   update:`版本更新`,game:`游戏更新`,maa:`游戏任务`,state:`同步数据`,op:`干员培养`,copilot:`作业`,calc:`计算`,data:`查询数据`};
 const label=c=>c?NAMES[c]||GROUPS[String(c).split(` `)[0]]||`其他操作`:``;
 // The one parameter worth showing (stage, operator, item…): the positional text before any --flag, for these commands only.
@@ -159,13 +177,13 @@ const since=iso=>{
 const dur=s=>s==null?``:s>=60?`${Math.floor(s/60)} 分 ${Math.round(s%60)} 秒`:`${s} 秒`;
 const WEEK=[``,`一`,`二`,`三`,`四`,`五`,`六`,`日`];
 
-/** DSH's scheduled dailies (from the Node half's /_dsh/schedules), as one or two lines. */
-function scheduleLines(sched){
-  if(!sched.available)return null;
-  const items=sched.items;
-  if(!items.length)return h(`div`,{className:cx(`muted`)},`未设置定时`);
+/** DSH's scheduled dailies (the Node half's /_dsh/schedules) → {text, next}; null when DSH can't list them. */
+function scheduleSummary(sched){
+  if(!sched||!sched.available)return null;
+  const items=Array.isArray(sched.items)?sched.items:[];
+  if(!items.length)return{text:`未设置定时`,muted:true};
   const on=items.filter(t=>t.status===`active`);
-  if(!on.length)return h(`div`,{className:cx(`muted`)},`定时已暂停`);
+  if(!on.length)return{text:`定时已暂停`,muted:true};
   // DSH stores a schedule as daily / weekly, or as an iCalendar rule (DTSTART…T044000 + RRULE:FREQ=DAILY|WEEKLY;BYDAY=…).
   const BYDAY={MO:1,TU:2,WE:3,TH:4,FR:5,SA:6,SU:7};
   const shape=t=>{
@@ -180,16 +198,21 @@ function scheduleLines(sched){
   const when=[daily.length?`每天 ${daily.join(`、`)}`:``,...weekly,shapes.some(x=>x.freq===`other`)?`其他定时`:``]
     .filter(Boolean).join(`；`);
   const next=on.map(t=>t.next).filter(Boolean).sort()[0];
-  return h(React.Fragment,null,h(`div`,null,`${when} 自动运行`),
-    next?h(`div`,{className:cx(`muted`)},`下次：${dayOf(next)} ${hm(next)}`):null);
+  return{text:`${when} 自动运行`,next:next?`下次：${dayOf(next)} ${hm(next)}`:null};
+}
+function scheduleLines(sched){
+  const s=scheduleSummary(sched);
+  if(!s)return null;
+  return h(React.Fragment,null,h(`div`,{className:s.muted?cx(`muted`):void 0},s.text),
+    s.next?h(`div`,{className:cx(`muted`)},s.next):null);
 }
 
 // ---- Panel layout (per device, in localStorage; nothing is written to the backend) and the newer panels' contents.
 // Ids: the built-in ones below and `custom:<id>` for panels from /api/panels' `custom`.
 const LAYOUT_KEY=`dsh-maapilot.layout.v1`;
-const BUILTIN_IDS=[`daily`,`goals`,`commands`,`sanity`,`events`,`stronghold`];
+const BUILTIN_IDS=[`daily`,`goals`,`commands`,`sanity`,`events`];
 const DEFAULT_ORDER=[`daily`,`goals`,`commands`];
-const PANEL_NAMES={daily:`日常`,goals:`进行中的目标`,commands:`最近操作`,sanity:`理智与剿灭`,events:`官方活动`,stronghold:`卫戍协议`};
+const PANEL_NAMES={daily:`日常`,goals:`进行中的目标`,commands:`最近操作`,sanity:`理智与剿灭`,events:`官方活动`};
 const NO_DATA=`暂无数据`;
 const LOADING=`加载中…`;
 const strList=a=>Array.isArray(a)?[...new Set(a.filter(x=>typeof x===`string`&&x!==``))]:null;
@@ -245,6 +268,30 @@ function addPanel(layout,customIds,id){
   const order=fullOrder(layout,customIds).filter(x=>x!==id);order.push(id);
   return Object.assign({},layout,{order,removed:layout.removed.filter(x=>x!==id)});
 }
+/** Forget custom panels the backend no longer has (deleted with `panel remove`): out of `removed` and `order`. */
+function pruneLayout(layout,customIds){
+  const has=new Set(customIds),keep=id=>!id.startsWith(`custom:`)||has.has(id);
+  const order=layout.order.filter(keep),removed=layout.removed.filter(keep);
+  if(order.length===layout.order.length&&removed.length===layout.removed.length)return layout;
+  const collapsed={};for(const k of Object.keys(layout.collapsed))if(keep(k))collapsed[k]=true;
+  return{order,collapsed,removed};
+}
+/** Where the panels go for a tab of w × h: under a full-width screen, beside a full-height one, under a shrunk one, or nowhere. */
+function layoutMode(w,h){
+  if(!(w>0&&h>0))return`screen`;
+  if(h-w*9/16>=INFO_MIN)return`stack`;
+  if(w-h*16/9>=SIDE_MIN)return`side`;
+  if(h-INFO_MIN>=SCREEN_MIN_H)return`shrink`;
+  return`screen`;
+}
+/** Goal progress in percent (null when the snapshot can't tell). */
+const goalPct=p=>p&&typeof p.done===`number`&&typeof p.total===`number`&&p.total>0?Math.max(0,Math.min(100,Math.round(p.done/p.total*100))):null;
+/** The muted line under a goal: status, time left, what is still missing, whether the depot covers the materials. */
+function goalLine(g){
+  const p=g.progress||{};
+  return[g.status||``,g.days_left!=null?`还剩 ${g.days_left} 天`:``,p.gap||``,
+    p.materials_short==null?``:p.materials_short?`材料还差 ${p.materials_short} 种`:`材料已备齐`].filter(Boolean).join(` · `);
+}
 function toggleFolded(layout,id){
   const collapsed=Object.assign({},layout.collapsed);
   if(collapsed[id])delete collapsed[id];else collapsed[id]=true;
@@ -282,7 +329,6 @@ const sanityEst=(s,now)=>{
 /** "约 95 / 210" (projected), or "210 / 210". */
 const sanityNow=(s,now)=>{const e=sanityEst(s,now);return(e>s.current&&e<s.max?`约 `:``)+`${e} / ${s.max}`};
 const annText=a=>`本周 ${a.orundum} / ${a.cap} 合成玉`+(a.capped?`（已满）`:``);
-const gameText=g=>String(g.title||``)+(g.result?` · ${g.result}`:``);
 const rowText=r=>`${r.label}：${r.value==null?NO_DATA:r.value}`;
 
 /** One line for a collapsed panel. `st` is /api/state (null before the first answer), `pn` is /api/panels (undefined while loading). */
@@ -320,10 +366,6 @@ function panelSummary(id,st,pn,now){
     if(!items.length)return NO_DATA;
     return(items[0].kind===`maintenance`?`维护 · `:``)+items[0].title+(items.length>1?` 等 ${items.length} 项`:``);
   }
-  if(id===`stronghold`){
-    const g=b.stronghold&&Array.isArray(b.stronghold.games)?b.stronghold.games[0]:null;
-    return g?`${gameText(g)} · ${whenShort(g.at)}`:NO_DATA;
-  }
   const c=(pn&&pn.custom||[]).find(x=>`custom:${x.id}`===id);
   return c&&c.rows.length?rowText(c.rows[0]):NO_DATA;
 }
@@ -344,13 +386,6 @@ function eventsBody(ev,now){
   if(!items.length)return noData();
   return items.map((it,i)=>h(`div`,{key:i,className:cx(`goal`)},
     h(`div`,{className:cx(`goal-t`)},String(it.title||``)),h(`div`,{className:cx(`muted`)},eventWhen(it,now))));
-}
-function strongholdBody(sh){
-  const games=sh&&Array.isArray(sh.games)?sh.games.slice(0,5):[];
-  if(!games.length)return noData();
-  return games.map((g,i)=>h(`div`,{key:i,className:cx(`kv`)},
-    h(`span`,null,String(g.title||``),g.result?h(`span`,{className:cx(`muted`)},` · ${g.result}`):null),
-    h(`span`,{className:cx(`when`)},whenShort(g.at))));
 }
 function customRows(c){
   if(!c.rows.length)return noData();
@@ -374,7 +409,7 @@ function findSps(d){
   return null;
 }
 
-/** Tab body: the 16:9 screen; below it, when the tab is tall enough, the daily / goals / recent commands panels. */
+/** Tab body: the 16:9 screen and, room permitting, the panels (under it, beside it, or under a shrunk screen: layoutMode). */
 function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   const input=typeof useInput===`function`?useInput(s=>s):void 0;   // latest draft and phase, read when a button is clicked
   const live=useRef({});
@@ -388,7 +423,8 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   const canvasRef=useRef(null);
   const [st,setSt]=useState(null);              // last /api/state answer (kept while the backend is away)
   const [backend,setBackend]=useState(null);    // null while /api/state answers; else the Node half's /_dsh/backend
-  const [tall,setTall]=useState(false);
+  const [mode,setMode]=useState(`screen`);      // where the panels go: stack / side / shrink / screen (none)
+  const withPanels=mode!==`screen`;
   const [visible,setVisible]=useState(()=>typeof document===`undefined`||document.visibilityState!==`hidden`);
   const [sched,setSched]=useState({available:false,items:[]});
   const [shotUrl,setShotUrl]=useState(null);
@@ -408,7 +444,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   useEffect(()=>{
     const el=rootRef.current;
     if(!el)return;
-    const fit=()=>{const r=el.getBoundingClientRect();setTall(r.height-r.width*9/16>=INFO_MIN)};
+    const fit=()=>{const r=el.getBoundingClientRect();setMode(layoutMode(r.width,r.height))};
     fit();
     if(typeof ResizeObserver!==`function`)return;
     const ro=new ResizeObserver(fit);ro.observe(el);
@@ -468,10 +504,10 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     return()=>{stop=true;ctl.abort();clearTimeout(timer)};
   },[visible,canDraft]);
 
-  // /api/panels (sanity, events, stronghold, custom panels): when shown and every 15 s; a failed fetch keeps the last answer.
+  // /api/panels (sanity, events, custom panels): when shown and every 15 s; a failed fetch keeps the last answer.
   const [pn,setPn]=useState(void 0);            // undefined while loading, null when there is none
   useEffect(()=>{
-    if(!visible||!tall)return;
+    if(!visible||!withPanels)return;
     let stop=false,timer=0;
     const ctl=new AbortController();
     const load=async()=>{
@@ -483,7 +519,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     };
     load();
     return()=>{stop=true;ctl.abort();clearTimeout(timer)};
-  },[visible,tall,attempt]);
+  },[visible,withPanels,attempt]);
 
   // Which panels, in what order, folded or not: this device only.
   const [layout,setLayout]=useState(readLayout);
@@ -494,6 +530,10 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     window.addEventListener(`storage`,on);
     return()=>window.removeEventListener(`storage`,on);
   },[]);
+  // A fresh /api/panels answer: forget custom panels that were deleted (so the per-device lists don't grow forever).
+  useEffect(()=>{
+    if(pn&&Array.isArray(pn.custom))changeLayout(l=>pruneLayout(l,pn.custom.map(c=>`custom:${c.id}`)));
+  },[pn,changeLayout]);
   // The open ⋯ / add menu (a panel id or `add`): closed by a click outside it or Escape.
   const [menu,setMenu]=useState(null);
   useEffect(()=>{
@@ -645,13 +685,17 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   else if(!st){msg=PREPARING;warn=false}
   else if(!videoOn&&!(sc.source===`live`||sc.source===`demo`||sc.source===`file`))msg=`看不到游戏画面，请确认模拟器已启动`;
   else if(!videoOn&&!shotUrl){msg=PREPARING;warn=false}
+  const alerts=st&&Array.isArray(st.alerts)?st.alerts.filter(a=>a&&typeof a.text===`string`):[];
   const screen=h(`div`,{className:cx(`wrap`)},h(`div`,{className:cx(`screen`)},
     shotUrl&&!videoOn?h(`img`,{src:shotUrl,alt:TITLE}):null,
     h(`canvas`,{ref:canvasRef,style:videoOn?void 0:{display:`none`}}),
     msg?h(`div`,{className:cx(`msg`,warn&&`warn`)},...(Array.isArray(msg)?msg.map((m,i)=>typeof m===`string`?h(`div`,{key:i},m):h(React.Fragment,{key:i},m)):[msg])):null,
     src?h(`div`,{className:cx(`src`)},src):null,
-    estat?h(`div`,{className:cx(`estat`)},estat):null));
-  if(!tall)return h(`div`,{ref:rootRef,className:cx(`root`)},screen);
+    estat?h(`div`,{className:cx(`estat`)},estat):null,
+    // No room for panels: the things waiting for the user still show, as one chip on the screen.
+    !withPanels&&alerts.length?h(`button`,{type:`button`,className:cx(`achip`,canDraft&&`click`),title:alerts.map(a=>a.text).join(`\n`)+(canDraft?`\n`+ASK_HINT:``),
+      onClick:canDraft?()=>ask(alerts[0].ask):void 0},alerts.length>1?`${alerts.length} 件事待处理`:alerts[0].text):null));
+  if(!withPanels)return h(`div`,{ref:rootRef,className:cx(`root`)},screen);
 
   // ---- Panels: 日常.
   const dailyRows=[];
@@ -680,8 +724,10 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   const goalRows=!st?h(`div`,{className:cx(`muted`)},`加载中…`):!goals.length?h(`div`,{className:cx(`muted`)},`没有进行中的目标`):h(React.Fragment,null,
     goals.slice(0,4).map((g,i)=>h(`div`,{key:i,className:cx(`goal`,canDraft&&`click`),title:canDraft?ASK_HINT:void 0,
       onClick:canDraft?()=>ask(`「${g.title}」这个目标现在进度怎么样？`):void 0},
-      h(`div`,{className:cx(`goal-t`)},g.title),
-      h(`div`,{className:cx(`muted`)},(g.status||``)+(g.days_left!=null?` · 还剩 ${g.days_left} 天`:``)))),
+      h(`div`,{className:cx(`goal-h`)},h(`div`,{className:cx(`goal-t`)},g.title),
+        goalPct(g.progress)!=null?h(`span`,{className:cx(`pct`)},`${goalPct(g.progress)}%`):null),
+      goalPct(g.progress)!=null?h(`div`,{className:cx(`bar`)},h(`i`,{style:{width:`${goalPct(g.progress)}%`}})):null,
+      goalLine(g)?h(`div`,{className:cx(`muted`)},goalLine(g)):null)),
     goals.length>4?(canDraft?h(`div`,{className:cx(`muted`,`click`),title:ASK_HINT,onClick:()=>ask(`列一下所有进行中的目标和进度`)},`查看全部（${goals.length}）`)
       :h(`div`,{className:cx(`muted`)},`还有 ${goals.length-4} 个`)):null);
 
@@ -784,7 +830,6 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     if(id===`commands`)return frame(id,PANEL_NAMES.commands,feed.length?feed:h(`div`,{className:cx(`day`)},st?`暂无记录`:LOADING));
     if(id===`sanity`)return frame(id,PANEL_NAMES.sanity,later(sanityBody(b.sanity,now)));
     if(id===`events`)return frame(id,PANEL_NAMES.events,later(eventsBody(b.events,now)));
-    if(id===`stronghold`)return frame(id,PANEL_NAMES.stronghold,later(strongholdBody(b.stronghold)));
     const c=customs.find(x=>`custom:${x.id}`===id);
     if(!c)return null;
     return frame(id,c.title,customRows(c),
@@ -800,9 +845,10 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
       canDraft&&addable.length?h(`hr`,null):null,
       canDraft?h(`button`,{type:`button`,role:`menuitem`,title:ASK_HINT,onClick:()=>{setMenu(null);ask(`帮我加一个面板：`)}},`新建自定义面板…`):null):null):null;
 
-  return h(`div`,{ref:rootRef,className:cx(`root`,`tall`,drag&&`dragging`)},screen,
-    h(`div`,{ref:infoRef,className:cx(`info`)},shown.map(panel),
-adder));
+  const alertBar=alerts.length?h(`div`,{key:`alerts`,className:cx(`alerts`)},alerts.map((a,i)=>h(`button`,{key:i,type:`button`,
+    className:cx(`alert`,canDraft&&`click`),title:canDraft?ASK_HINT:void 0,onClick:canDraft?()=>ask(a.ask):void 0},a.text))):null;
+  return h(`div`,{ref:rootRef,className:cx(`root`,`with`,mode===`stack`&&`tall`,mode===`side`&&`side`,mode===`shrink`&&`shrink`,drag&&`dragging`)},screen,
+    h(`div`,{ref:infoRef,className:cx(`info`)},alertBar,shown.map(panel),adder));
 }
 
 /** Tab chip: a small screen glyph before the title. */
@@ -840,4 +886,7 @@ function apply(ctx){
 }
 
 exports.apply=apply;exports.inject=inject;exports.MAAPILOT_KIND=MAAPILOT_KIND;
+// Pure helpers, for plugins/dsh/test (Node): no DOM, no React rendering.
+exports.__test={parseLayout,fullOrder,shownIds,movePanel,placePanel,removePanel,addPanel,toggleFolded,pruneLayout,cleanPanels,
+  layoutMode,goalPct,goalLine,scheduleSummary,panelSummary,label,keyArg,dayWord,sanityEst,sanityNow,liveEvents,eventWhen,INFO_MIN,SIDE_MIN};
 return module.exports}});

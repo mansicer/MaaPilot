@@ -300,3 +300,90 @@ def test_stream_restart_only_when_running():
     s._thread = object()
     s.restart()
     assert s._restart is True
+
+
+# --- 要用户处理的事（提示条）、目标进度 ---------------------------------------------------------------------------------
+
+def _alerts_env(monkeypatch, *, stop=None, open_=None, running=None, low=None):
+    from maapilot.flows import daily
+    from maapilot.tools import doctor, guard
+    monkeypatch.setattr(guard, "stopped", lambda: stop)
+    monkeypatch.setattr(daily, "open_brief", lambda: open_)
+    monkeypatch.setattr(daily, "running", lambda: running)
+    monkeypatch.setattr(doctor, "low_integrity_brief", lambda: low)
+
+
+def test_alerts_nothing_to_do(private, monkeypatch):
+    _alerts_env(monkeypatch)
+    assert monitor.alerts() == []
+
+
+def test_alerts_daily_handoff_and_open(private, monkeypatch):
+    paths.REPORTS.mkdir(parents=True)
+    (paths.REPORTS / "2026-12-12-0440.json").write_text(json.dumps({"handoff": {"task": "infrast", "error": "x"}}),
+                                                       encoding="utf-8")
+    _alerts_env(monkeypatch, open_={"run_id": "20261212-0440", "stale": False})
+    [a] = monitor.alerts()
+    assert a["kind"] == "handoff" and a["text"] == "日常停在「基建」，还没接着跑" and "基建" in a["ask"]
+    _alerts_env(monkeypatch, open_={"run_id": "20261212-0500", "stale": True})
+    [a] = monitor.alerts()
+    assert a["kind"] == "daily_open" and "超过 6 小时" in a["text"]
+    _alerts_env(monkeypatch, open_={"run_id": "20261212-0500"}, running={"run_id": "20261212-0500"})
+    assert monitor.alerts() == []                                   # 还在跑：不算要处理
+
+
+def test_alerts_guard_and_low_integrity(private, monkeypatch):
+    _alerts_env(monkeypatch, stop={"unexplained": {"orundum": -600}}, open_={"run_id": "20261212-0440"},
+                low={"folder": True})
+    kinds = [a["kind"] for a in monitor.alerts()]
+    assert kinds == ["guard", "low_integrity"]                      # 对账停机时不再另说"没收尾"
+    assert all("orundum" not in a["text"] and "guard" not in a["text"] for a in monitor.alerts())
+
+
+def test_state_carries_alerts(private, monkeypatch):
+    _alerts_env(monkeypatch, stop={"x": 1})
+    assert [a["kind"] for a in monitor.state(monitor.Screen())["alerts"]] == ["guard"]
+
+
+def test_goal_progress_operator(monkeypatch):
+    from maapilot.flows import goals
+    from maapilot.tools import calc
+    monkeypatch.setattr(calc, "need", lambda *a, **k: {"short": {"items": [{"name": "a"}, {"name": "b"}]}})
+    monkeypatch.setattr(goals, "verify", lambda o: {
+        "box_at": "t", "why": [], "current": {"elite": 2, "level": 40, "skill_level": 7, "skills": [{"index": 3, "mastery": 1}]},
+        "short": [{"part": "技能3专精", "target": "专3", "current": "专1"}]})
+    p = monitor._goal_progress("干员 遥 → 精2 80级，技能 7级，技能3 专3")
+    assert p["total"] == 3 + 7 + 3 and p["done"] == 2.5 + 7 + 1
+    assert p["gap"] == "技能3专精 专1→专3" and p["materials_short"] == 2
+    monkeypatch.setattr(goals, "verify", lambda o: {"box_at": "t", "why": ["快照里没有技能3的专精"], "short": [],
+                                                    "current": {"elite": 2, "level": 80}})
+    p = monitor._goal_progress("干员 遥 → 技能3 专3")
+    assert p["done"] is None and p["total"] is None                 # 快照里没有专精：不说完成度，不当成 0
+    monkeypatch.setattr(goals, "verify", lambda o: {"why": ["还没有干员识别的快照"], "short": [], "current": {}})
+    assert monitor._goal_progress("干员 遥 → 技能3 专3") is None
+    assert monitor._goal_progress("活动 星星不愿入睡") is None
+    assert monitor._goal_progress(None) is None
+
+
+def test_goal_progress_material(private, monkeypatch):
+    from maapilot.flows import goals
+    from maapilot.tools import panels
+    monkeypatch.setattr(goals, "verify", lambda o: {"verified": False, "short": [{"name": "聚合剂", "count": 6}]})
+    monkeypatch.setattr(panels, "_item_id", lambda name: "30115")
+    assert monitor._goal_progress("材料 聚合剂 × 10") is None           # 没有仓库快照
+    paths.STATE.mkdir(parents=True)
+    (paths.STATE / "depot.json").write_text(json.dumps({"at": "t", "items": {"30115": 4}}), encoding="utf-8")
+    assert monitor._goal_progress("材料 聚合剂 × 10") == {"done": 4, "total": 10, "gap": "聚合剂 4/10", "materials_short": 1}
+
+
+def test_goal_progress_is_cached_until_snapshots_change(private, monkeypatch):
+    calls = []
+    monkeypatch.setattr(monitor, "_goal_progress", lambda o: calls.append(o) or {"done": 1})
+    monitor._PROGRESS_CACHE.clear()
+    monitor.goal_progress("干员 遥 → 精2")
+    monitor.goal_progress("干员 遥 → 精2")
+    assert len(calls) == 1
+    paths.STATE.mkdir(parents=True, exist_ok=True)
+    (paths.STATE / "box.json").write_text("{}", encoding="utf-8")
+    monitor.goal_progress("干员 遥 → 精2")
+    assert len(calls) == 2

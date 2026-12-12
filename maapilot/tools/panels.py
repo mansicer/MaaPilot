@@ -1,10 +1,9 @@
 """看板的面板数据（`GET /api/panels`，给 DSH 插件的「游戏画面」）和 agent 建的面板（`maapilot panel add / list / remove`）。
 
-内置面板（builtin）：理智与剿灭、官方活动、卫戍协议，从现有的只读数据算：
+内置面板（builtin）：理智与剿灭、官方活动，从现有的只读数据算：
 - 理智：private/state/sanity.json 的快照（每 6 分钟回 1 点，`full_at` 是按快照算的回满时间）；
   剿灭：本周的记录（`maa_cmd.annihilation_week()`，跨周清零）。
 - 官方活动：公告缓存（private/state/news.json，`knowledge.news`）里还没结束的活动和维护，开始早的在前。
-- 卫戍协议：private/stronghold/<开局时间>.jsonl 每局的记录（"game" 一行是开局，"end" 里 event=result 是结算画面上读到的字）。
 
 agent 建的面板（custom）存在 private/panels.json：`{panels: [{id, title, rows: [{label, source, arg}], ask, at}]}`。
 每一行的值只从白名单（SOURCES）里的现成数据取，定义里不放代码、命令、文件路径。值是排好版的一句中文，取不到是 None。
@@ -12,7 +11,6 @@ agent 建的面板（custom）存在 private/panels.json：`{panels: [{id, title
 """
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime, timedelta
 
@@ -22,7 +20,6 @@ from maapilot.tools import common
 
 SANITY_MINUTES = 6                      # 理智每 6 分钟回 1 点
 EVENTS_MAX = 6
-GAMES_MAX = 5
 MAX_PANELS = 12
 MAX_ROWS = 8
 TITLE_MAX = 12
@@ -30,7 +27,6 @@ LABEL_MAX = 8
 ASK_MAX = 60
 NOTE_MAX = 40
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,23}$")
-_GAME_FILE = re.compile(r"^\d{8}-\d{6}\.jsonl$")
 
 
 def _safe(fn, default=None):
@@ -139,48 +135,6 @@ def events(now: datetime | None = None) -> dict | None:
         return None
     out.sort(key=lambda e: e.pop("_key"))
     return {"at": d.get("at"), "items": out[:EVENTS_MAX]}
-
-
-def _game(path) -> dict:
-    """一局的记录 → {at, title, result}。"""
-    head, result = None, None
-    for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            r = json.loads(ln)
-        except ValueError:
-            continue
-        if not isinstance(r, dict):
-            continue
-        if r.get("kind") == "game" and head is None:
-            head = r
-        elif r.get("kind") == "end" and r.get("event") == "result":
-            result = r
-    at = (head or {}).get("at") or datetime.strptime(path.stem, "%Y%m%d-%H%M%S").astimezone().isoformat(timespec="seconds")
-    mode = (head or {}).get("mode")
-    return {"at": at, "title": _short(mode, 16) if isinstance(mode, str) and mode.strip() else "卫戍协议",
-            "result": _result(result)}
-
-
-def _result(r: dict | None) -> str | None:
-    """结算画面上读到的字 → 一句话；读到的不是这几种（或这局还没结算）→ None。"""
-    if not r:
-        return None
-    seen = str(r.get("seen") or "")
-    if "完成" in seen:
-        return "通关"
-    if "中断" in seen:
-        return f"第 {r['round']} 回合失败" if isinstance(r.get("round"), int) else "失败"
-    return None
-
-
-def stronghold() -> dict | None:
-    """最近几局卫戍协议（新的在前，最多 5 局）；没打过 → None。"""
-    folder = paths.PRIVATE / "stronghold"
-    if not folder.is_dir():
-        return None
-    files = sorted((p for p in folder.iterdir() if _GAME_FILE.match(p.name)), key=lambda p: p.name, reverse=True)
-    games = [g for g in (_safe(lambda p=p: _game(p)) for p in files[:GAMES_MAX]) if g]
-    return {"games": games} if games else None
 
 
 # --- 白名单：agent 建的面板每一行能取的数据 ---------------------------------------------------------------------------
@@ -311,21 +265,11 @@ def src_daily(_arg=None) -> str | None:
     return f"{when}，没做完" if last.get("ok") is False else f"{when}，已完成"
 
 
-def src_stronghold(_arg=None) -> str | None:
-    s = stronghold()
-    if not s:
-        return None
-    g = s["games"][0]
-    at = common.parse_iso(g["at"])
-    return "，".join(x for x in (_when(at) if at else None, g["title"], g["result"] or "没有结算") if x)
-
-
 # 名字 → (取值的函数, 要不要参数, 说明)。说明会进 `panel add` 出错时的提示和 `panel list`。
 SOURCES: dict[str, tuple] = {
     "sanity": (src_sanity, False, "理智：现在约多少、几点回满"),
     "annihilation": (src_annihilation, False, "本周剿灭拿了多少合成玉"),
     "daily": (src_daily, False, "上一次日常的结果"),
-    "stronghold": (src_stronghold, False, "最近一局卫戍协议"),
     "goal": (src_goal, True, "goal:<目标标题>：目标的状态、剩几天"),
     "goal-note": (src_goal_note, True, "goal-note:<目标标题>：目标最新的一条进展"),
     "depot": (src_depot, True, "depot:<物品名>：仓库里有多少"),
@@ -390,7 +334,7 @@ def custom() -> list[dict]:
 
 def api(now: datetime | None = None) -> dict:
     """`GET /api/panels` 的内容（契约见 docs/cli.md「monitor」、plugins/dsh/README.md）。"""
-    return {"builtin": {"sanity": _safe(sanity), "events": _safe(lambda: events(now)), "stronghold": _safe(stronghold)},
+    return {"builtin": {"sanity": _safe(sanity), "events": _safe(lambda: events(now))},
             "custom": _safe(custom, [])}
 
 

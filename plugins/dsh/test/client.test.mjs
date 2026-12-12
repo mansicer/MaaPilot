@@ -1,0 +1,103 @@
+// Unit tests for the pure helpers in lib/client.js (no browser, no React rendering): `node --test plugins/dsh/test`.
+// client.js is the runtime module DSH serves as is; we load it the same way, with a stub module loader and React.
+import {readFileSync} from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+let factory = null
+globalThis.window = {__ModuleLoader__: {load: ({factory: f}) => { factory = f }}}
+new Function(src)()
+const React = {createElement: (type, props, ...children) => ({type, props, children}), Fragment: 'Fragment',
+  useState() {}, useEffect() {}, useRef() {}, useCallback() {}}
+const T = factory(name => { if (name === 'react') return React; throw new Error(`unexpected require ${name}`) }).__test
+
+const L = (order, extra = {}) => ({order, collapsed: {}, removed: [], ...extra})
+
+test('parseLayout: bad input falls back to the defaults', () => {
+  assert.deepEqual(T.parseLayout(null).order, ['daily', 'goals', 'commands'])
+  assert.deepEqual(T.parseLayout('{bad').order, ['daily', 'goals', 'commands'])
+  const l = T.parseLayout(JSON.stringify({order: ['goals', 7, 'daily'], collapsed: {goals: true, x: 1}, removed: ['custom:a', 'daily']}))
+  assert.deepEqual(l, {order: ['goals', 'daily'], collapsed: {goals: true}, removed: ['custom:a']})
+})
+
+test('custom panels new to this device are appended; removed ones stay out', () => {
+  const l = L(['daily'], {removed: ['custom:b']})
+  assert.deepEqual(T.fullOrder(l, ['custom:a', 'custom:b']), ['daily', 'custom:a'])
+  assert.deepEqual(T.shownIds(L(['daily', 'nope']), []), ['daily'])
+})
+
+test('move, place, remove, add, fold', () => {
+  const l = L(['daily', 'goals', 'commands', 'sanity'])
+  assert.deepEqual(T.movePanel(l, [], 'goals', -1).order, ['goals', 'daily', 'commands', 'sanity'])
+  assert.equal(T.movePanel(l, [], 'daily', -1), l)
+  assert.deepEqual(T.placePanel(l, [], 'sanity', 'daily').order, ['sanity', 'daily', 'goals', 'commands'])
+  assert.deepEqual(T.placePanel(l, [], 'daily', null).order, ['goals', 'commands', 'sanity', 'daily'])
+  assert.equal(T.placePanel(l, [], 'goals', 'commands'), l)                // already there: same object, nothing saved
+  const r = T.removePanel(L(['daily', 'custom:a'], {collapsed: {'custom:a': true}}), ['custom:a'], 'custom:a')
+  assert.deepEqual(r, {order: ['daily'], collapsed: {}, removed: ['custom:a']})
+  assert.deepEqual(T.addPanel(r, ['custom:a'], 'custom:a'), {order: ['daily', 'custom:a'], collapsed: {}, removed: []})
+  assert.deepEqual(T.toggleFolded(T.toggleFolded(l, 'goals'), 'goals').collapsed, {})
+})
+
+test('pruneLayout forgets deleted custom panels only', () => {
+  const l = L(['daily', 'custom:a', 'custom:gone', 'future-builtin'], {collapsed: {'custom:gone': true, daily: true}, removed: ['custom:old', 'custom:a2']})
+  const p = T.pruneLayout(l, ['custom:a', 'custom:a2'])
+  assert.deepEqual(p, {order: ['daily', 'custom:a', 'future-builtin'], collapsed: {daily: true}, removed: ['custom:a2']})
+  assert.equal(T.pruneLayout(p, ['custom:a', 'custom:a2']), p)              // nothing to drop: same object
+})
+
+test('layoutMode picks where the panels go', () => {
+  assert.equal(T.layoutMode(400, 1000), 'stack')                            // tall sidebar
+  assert.equal(T.layoutMode(1200, 500), 'side')                             // wide and short
+  assert.equal(T.layoutMode(600, 420), 'shrink')                            // neither: shrink the screen
+  assert.equal(T.layoutMode(300, 200), 'screen')                            // too small for panels
+  assert.equal(T.layoutMode(0, 0), 'screen')
+})
+
+test('goal progress and its line', () => {
+  assert.equal(T.goalPct({done: 1, total: 3}), 33)
+  assert.equal(T.goalPct({done: null, total: null}), null)
+  assert.equal(T.goalPct(null), null)
+  assert.equal(T.goalLine({status: '进行中', days_left: 3.7, progress: {gap: '技能3专精 专1→专3', materials_short: 2}}),
+    '进行中 · 还剩 3.7 天 · 技能3专精 专1→专3 · 材料还差 2 种')
+  assert.equal(T.goalLine({progress: {materials_short: 0}}), '材料已备齐')
+  assert.equal(T.goalLine({}), '')
+})
+
+test('scheduleSummary reads daily / weekly / iCalendar schedules', () => {
+  assert.equal(T.scheduleSummary({available: false}), null)
+  assert.deepEqual(T.scheduleSummary({available: true, items: []}), {text: '未设置定时', muted: true})
+  const s = T.scheduleSummary({available: true, items: [
+    {status: 'active', expression: 'DTSTART;TZID=Asia/Shanghai:20261212T164000\nRRULE:FREQ=DAILY', next: '2026-12-12T16:40:00+08:00'},
+    {status: 'active', kind: 'daily', time: '04:40'},
+    {status: 'active', expression: 'DTSTART:20261212T044000\nRRULE:FREQ=DAILY'},
+    {status: 'paused', kind: 'daily', time: '09:00'},
+  ]})
+  assert.equal(s.text, '每天 04:40、16:40 自动运行')
+  assert.match(s.next, /^下次：12 月 12 日 \d\d:\d\d$/)
+  assert.equal(T.scheduleSummary({available: true, items: [{status: 'active', kind: 'weekly', time: '05:00', weekdays: [1, 3]}]}).text,
+    '每周一、三 05:00 自动运行')
+})
+
+test('panel summaries, command names, sanity', () => {
+  const now = Date.parse('2026-12-12T12:00:00+08:00')
+  const st = {daily: {running: null, open: {run_id: 'x'}}, goals: [{}, {}], commands: [], running: null}
+  assert.equal(T.panelSummary('daily', st, undefined, now), '等待收尾')
+  assert.equal(T.panelSummary('goals', st, undefined, now), '2 个进行中')
+  assert.equal(T.panelSummary('sanity', st, undefined, now), '加载中…')
+  assert.equal(T.panelSummary('custom:z', st, {builtin: {}, custom: [{id: 'z', rows: [{label: '理智', value: null}]}]}, now), '理智：暂无数据')
+  assert.equal(T.label('maa fight'), '作战')
+  assert.equal(T.label('stronghold auto'), '其他操作')                       // not a feature on main: no name of its own
+  assert.equal(T.keyArg({command: 'maa fight', args: '1-7 --times 3'}), '1-7')
+  const s = {at: '2026-12-12T11:00:00+08:00', current: 100, max: 130}
+  assert.equal(T.sanityEst(s, now), 110)
+  assert.equal(T.sanityNow(s, now), '约 110 / 130')
+  assert.equal(T.dayWord('2026-12-13T01:00:00+08:00', now), '明天')
+})
+
+test('cleanPanels drops malformed custom panels', () => {
+  assert.equal(T.cleanPanels({custom: []}), null)
+  const p = T.cleanPanels({builtin: {}, custom: [{id: ''}, {id: 'a', rows: [{label: 'x', value: 3}, null]}]})
+  assert.deepEqual(p.custom, [{id: 'a', title: '自定义面板', rows: [{label: 'x', value: '3'}], ask: null}])
+})

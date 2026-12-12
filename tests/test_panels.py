@@ -87,12 +87,6 @@ def _goals(deadline: datetime) -> None:
     paths.GOALS_DONE.write_text(DONE, encoding="utf-8")
 
 
-def _game(name: str, lines: list[dict]) -> None:
-    d = paths.PRIVATE / "stronghold"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / name).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines) + "坏行{\n", encoding="utf-8")
-
-
 # --- 内置面板 ------------------------------------------------------------------------------------------------------
 
 def test_sanity_and_annihilation():
@@ -148,43 +142,21 @@ def test_events_only_current_and_upcoming_soonest_first(now):
     assert panels.events() is None                                    # 全都结束了
 
 
-def test_stronghold_games_newest_first():
-    assert panels.stronghold() is None
-    _game("20261210-110446.jsonl", [{"at": "2026-12-10T11:04:46+08:00", "kind": "game", "mode": "规程等级10"},
-                                     {"kind": "end", "event": "disconnected", "seen": "重新同步", "round": 5},
-                                     {"kind": "end", "event": "result", "seen": "模拟中断", "lives": 0, "round": 14}])
-    _game("20261210-125148.jsonl", [{"at": "2026-12-10T12:51:48+08:00", "kind": "game", "mode": "规程等级10"},
-                                     {"kind": "end", "event": "result", "seen": "模拟完成", "lives": 16, "round": 14}])
-    _game("20261211-090000.jsonl", [{"at": "2026-12-11T09:00:00+08:00", "kind": "game", "mode": None},
-                                     {"kind": "end", "event": "result", "seen": "看不懂的字", "round": 3}])
-    _game("20261212-020725.jsonl", [{"kind": "round", "round": 1}])     # 没有开局那一行、还没结算
-    (paths.PRIVATE / "stronghold" / "openings.json").write_text("{}", encoding="utf-8")
-    (paths.PRIVATE / "stronghold" / "20261212-020725").mkdir()
-    g = panels.stronghold()["games"]
-    assert [x["result"] for x in g] == [None, None, "通关", "第 14 回合失败"]
-    assert g[1]["title"] == "卫戍协议" and g[2]["title"] == "规程等级10"
-    assert g[0]["title"] == "卫戍协议" and datetime.fromisoformat(g[0]["at"]).hour == 2
-    for n in range(4):
-        _game(f"20261209-0{n}0000.jsonl", [{"kind": "game", "at": "x", "mode": "m"}])
-    assert len(panels.stronghold()["games"]) == 5
-    assert ".jsonl" not in json.dumps(panels.stronghold(), ensure_ascii=False)
-
-
 def test_api_shape_with_nothing():
-    assert panels.api() == {"builtin": {"sanity": None, "events": None, "stronghold": None}, "custom": []}
+    assert panels.api() == {"builtin": {"sanity": None, "events": None}, "custom": []}
 
 
 def test_a_broken_source_does_not_break_the_others(monkeypatch, now, names):
     _state("sanity.json", {"at": _iso(NOW), "current": 10, "max": 130})
     _state("news.json", "不是对象")
-    monkeypatch.setattr(panels, "stronghold", lambda: 1 / 0)
-    panels.add("看板", ["理智=sanity", "卷=stronghold", "仓库=depot:聚合剂"])
+    monkeypatch.setattr(panels, "annihilation", lambda: 1 / 0)
+    panels.add("看板", ["理智=sanity", "剿灭=annihilation", "仓库=depot:聚合剂"])
     _state("depot.json", {"at": _iso(NOW), "items": "坏的"})
     out = panels.api()
     assert out["builtin"]["sanity"]["current"] == 10
-    assert out["builtin"]["events"] is None and out["builtin"]["stronghold"] is None
+    assert out["builtin"]["events"] is None and out["builtin"]["sanity"]["annihilation"] is None
     assert out["custom"][0]["rows"] == [{"label": "理智", "value": "约 10 / 130，预计今天 22:00 回满"},
-                                        {"label": "卷", "value": None}, {"label": "仓库", "value": None}]
+                                        {"label": "剿灭", "value": None}, {"label": "仓库", "value": None}]
     (paths.PRIVATE / "panels.json").write_text("{坏", encoding="utf-8")
     assert panels.api()["custom"] == [] and panels.api()["builtin"]["sanity"] is not None
 
@@ -226,7 +198,7 @@ def test_goal_note_strips_dates_but_not_stage_names():
     assert panels.resolve("goal-note", "遥 精2") == "刷了 1-7"
 
 
-def test_sources_depot_operator_daily_stronghold(now, names):
+def test_sources_depot_operator_daily(now, names):
     assert panels.resolve("depot", "聚合剂") is None                       # 没有仓库快照
     _state("depot.json", {"at": _iso(NOW), "items": {"30115": 8, "4001": 3156000}})
     assert panels.resolve("depot", "聚合剂") == "8"
@@ -253,9 +225,6 @@ def test_sources_depot_operator_daily_stronghold(now, names):
         encoding="utf-8")
     assert panels.resolve("daily", None) == "今天 05:00，有 2 项没做成"
 
-    _game("20261212-020725.jsonl", [{"at": _iso(NOW.replace(hour=2)), "kind": "game", "mode": "规程等级10"},
-                                     {"kind": "end", "event": "result", "seen": "模拟完成", "round": 14}])
-    assert panels.resolve("stronghold", None) == "今天 02:00，规程等级10，通关"
     assert panels.resolve("nope", None) is None and panels.resolve("depot", None) is None
 
 
@@ -353,7 +322,7 @@ def test_http_api_panels(now):
     finally:
         httpd.shutdown()
         httpd.server_close()
-    assert set(body) == {"builtin", "custom"} and set(body["builtin"]) == {"sanity", "events", "stronghold"}
+    assert set(body) == {"builtin", "custom"} and set(body["builtin"]) == {"sanity", "events"}
     assert body["builtin"]["sanity"]["current"] == 10 and body["builtin"]["events"] is None
     assert body["custom"] == [{"id": "p1", "title": "资源", "rows": [{"label": "理智", "value": "约 10 / 130，预计今天 22:00 回满"}],
                                "ask": "理智怎么安排？"}]

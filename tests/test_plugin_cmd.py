@@ -112,3 +112,19 @@ def test_unknown_profile(env):
     with pytest.raises(CliError) as e:
         pc.cmd_install(SimpleNamespace(target="dsh", home=str(env.home), profile=["nope"], no_check=False, port=8790))
     assert e.value.code == "bad_profile"
+
+
+def test_doctor_brief_flags_a_broken_install(env, monkeypatch):
+    from maapilot.tools import doctor
+    monkeypatch.setenv("DSH_HOME", str(env.home))
+    assert doctor.dsh_plugin_brief()[0]["profile"] == "web"           # the fixture's old hand-written row points elsewhere
+    pc.cmd_remove(_args(env))
+    assert doctor.dsh_plugin_brief() is None                          # not installed: nothing to say
+    pc.cmd_install(_args(env))
+    assert doctor.dsh_plugin_brief() is None                          # installed and fine
+    (env.web / "node_modules" / "dsh-maapilot").unlink()             # e.g. a DSH upgrade reinstalled node_modules
+    [bad] = doctor.dsh_plugin_brief()
+    assert bad["profile"] == "web" and "node_modules 里没有插件" in bad["problems"]
+    line = [x for x in doctor.brief_lines({"setup_done": True, "guard_stop": None, "goals": [], "goals_active": 0,
+                                           "last_daily": None, "dsh_plugin": [bad]}) if "游戏画面" in x]
+    assert line and "maapilot plugin install dsh" in line[0]

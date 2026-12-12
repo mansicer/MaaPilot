@@ -120,6 +120,9 @@
 - 12-12（同上）：`maapilot plugin install / remove / status dsh` 在隔离的 DSH_HOME 里装、卸、再装，各重启一次 DSH 核对：装上后打开标签自动起后端、画面和面板正常；
   卸掉后插件不加载、后端不起，之前开着的标签显示「这类内容还没有可用的查看方式」（DSH 记着标签，关掉即可）。
   `cordis.patch.yml` 里有 DSH 自己的 `!!js` 标签，普通 YAML 读法读不了；`dsh --profile desktop --dump-config` 报 `managed exclusively by the Electron application`，桌面版的配置命令行核对不了。
+- 12-12（同上）：「游戏画面」四种排法都在 DSH 网页版里看过：高（面板在画面下面）、宽而矮（面板在画面右边）、都不够（画面缩小、下面留 160 像素给面板）、
+  太小（只有画面，要处理的事在画面右上角一个红色标签里）。DSH 窗口变窄时会把左栏收成浮层，标签的尺寸跟着变，量尺寸要等布局稳定。
+  提示条、目标进度用一份临时的 `MAAPILOT_PRIVATE`（造了一次停在基建的日常）配 `monitor --demo` 看的，没动真的 private/。
 - 待实测（桌面版）：
   - 桌面版的真实对话里 `/maapilot-setup` 能不能直接用；
   - PowerShell 里 `.venv\Scripts\maapilot.exe` 能直接跑、中文输出不乱码；

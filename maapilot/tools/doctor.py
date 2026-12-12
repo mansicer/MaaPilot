@@ -633,6 +633,7 @@ def brief(probe: Probe | None = None) -> dict:
     data["update"] = update_brief() if setup_done else None
     data["sources"] = sources_brief()
     data["live_suspects"] = live_suspects_brief()
+    data["dsh_plugin"] = dsh_plugin_brief()
     data["lines"] = brief_lines(data)
     return data
 
@@ -646,6 +647,20 @@ def daily_open_brief() -> dict | None:
         if op:
             op["running"] = bool(st.get("running"))
         return op
+    except Exception:                                   # noqa: BLE001 - 读不了不影响启动检查
+        return None
+
+
+def dsh_plugin_brief() -> list[dict] | None:
+    """DSH 的「游戏画面」插件装过、但现在不对了（DSH 升级把链接冲掉了、指向别的 MaaPilot 文件夹……）：
+    [{profile, problems}]；没装过、都好、没有 DSH → None。只读几个文件。"""
+    try:
+        from maapilot.tools import plugin_cmd
+        home = plugin_cmd.dsh_home()
+        bad = [{"profile": r["profile"], "problems": r["problems"]}
+               for r in (plugin_cmd.status_one(f, paths.ROOT) for f in plugin_cmd.profiles(home))
+               if r["installed"] and not r["ok"]]
+        return bad or None
     except Exception:                                   # noqa: BLE001 - 读不了不影响启动检查
         return None
 
@@ -781,6 +796,9 @@ def brief_lines(d: dict) -> list[str]:
     if ls:
         lines.append(f"系统里还留着旧版的定时日常（{'、'.join(ls.get('times') or []) or '时间不明'}），到点会自己跑："
                      "告诉用户，同意后 maapilot daily unschedule 删掉，再用 harness 的定时在会话里定好（maapilot-setup）。")
+    for x in d.get("dsh_plugin") or []:
+        lines.append(f"DSH 的「游戏画面」插件在 {x['profile']} 配置里不对了（{'；'.join(x['problems'])}）：告诉用户，"
+                     "同意后 maapilot plugin install dsh 修好，再请用户重启 DSH（docs/harnesses/dsh.md）。")
     n = d.get("news") or {}
     for l in n.get("lines") or []:
         lines.append(f"官方日程：{l}")

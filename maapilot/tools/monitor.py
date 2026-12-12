@@ -267,8 +267,135 @@ def last_daily() -> dict | None:
 
 def goals_state() -> list[dict]:
     from maapilot.flows import goals
-    return [{k: g.get(k) for k in ("title", "status", "object", "priority", "deadline", "days_left")}
+    return [{**{k: g.get(k) for k in ("title", "status", "object", "priority", "deadline", "days_left")},
+             "progress": _safe(lambda g=g: goal_progress(g.get("object")))}
             for g in goals.active_goals()]
+
+
+# 目标进度：对着干员识别 / 仓库的快照算，快照和目标文件没变就不重算（日常一天才更新几次）。
+_PROGRESS_CACHE: dict = {}
+
+
+def _progress_key(object_text: str | None) -> tuple:
+    def mt(p):
+        try:
+            return p.stat().st_mtime_ns
+        except OSError:
+            return None
+    return (object_text, mt(paths.STATE / "box.json"), mt(paths.STATE / "depot.json"), mt(paths.GOALS))
+
+
+def goal_progress(object_text: str | None) -> dict | None:
+    """{done, total, gap, materials_short}：done/total 是按阶段数的完成度（精英化、技能等级、每级专精、每级模组各算一步；
+    材料目标按件数），gap 是还没到的几项（"技能3专精 专1→专3"），materials_short 是还差几种材料（0：仓库够了；None：算不了）。
+    关卡、活动这类没法按快照算的 → None。"""
+    key = _progress_key(object_text)
+    if key in _PROGRESS_CACHE:
+        return _PROGRESS_CACHE[key]
+    out = _goal_progress(object_text)
+    if len(_PROGRESS_CACHE) > 64:
+        _PROGRESS_CACHE.clear()
+    _PROGRESS_CACHE[key] = out
+    return out
+
+
+def _goal_progress(object_text: str | None) -> dict | None:
+    from maapilot.flows import goals
+    from maapilot.tools import calc, common
+    if not object_text:
+        return None
+    obj = calc.parse_object(object_text)
+    v = goals.verify(object_text)
+    if obj["kind"] == "材料":
+        from maapilot.tools import panels
+        snap = common.read_json(paths.STATE / "depot.json")
+        if not isinstance(snap, dict) or not isinstance(snap.get("items"), dict) or obj["count"] <= 0:
+            return None
+        have = int(snap["items"].get(panels._item_id(obj["item"])) or 0)
+        short = [x for x in v.get("short") or []]
+        return {"done": min(have, obj["count"]), "total": obj["count"],
+                "gap": None if have >= obj["count"] else f"{obj['item']} {have}/{obj['count']}",
+                "materials_short": len(short) if v.get("verified") is not None else None}
+    if obj["kind"] != "干员" or not v.get("box_at") or not v.get("current"):
+        return None
+    tgt, cur = obj["target"], v["current"]
+    done = total = 0.0
+    known = True                                         # 快照里缺了要比的那一项 → 完成度不说（不当成 0）
+    if "elite" in tgt or "level" in tgt:
+        te, tl = int(tgt.get("elite", cur.get("elite") or 0)), int(tgt.get("level", 1))
+        ce, cl = cur.get("elite"), cur.get("level")
+        total += te + 1                                  # 每次精英化一步，到目标那一阶后的等级算一步
+        if ce is None or cl is None:
+            known = False
+        else:
+            done += min(int(ce), te) + (min(int(cl), tl) / tl if int(ce) >= te and tl else 0)
+    if tgt.get("skill_level") is not None:
+        total += int(tgt["skill_level"])
+        if cur.get("skill_level") is None:
+            known = False
+        else:
+            done += min(int(cur["skill_level"]), int(tgt["skill_level"]))
+    skills = cur.get("skills") or []
+    for k, m in (tgt.get("mastery") or {}).items():
+        sk = next((x for x in skills if x.get("index") == k), None) or {}
+        total += int(m)
+        if sk.get("mastery") is None:
+            known = False
+        else:
+            done += min(int(sk["mastery"]), int(m))
+    for t, n in (tgt.get("module") or {}).items():
+        total += int(n)
+        if any(f"模组{t}" in w or "没有模组" in w for w in v.get("why") or []):
+            known = False
+            continue
+        hit = next((x for x in v.get("short") or [] if x.get("part") == f"模组{t}"), None)
+        done += int(n) if hit is None else int(re.sub(r"\D", "", hit.get("current") or "") or 0)
+    short_kinds = None
+    try:
+        short_kinds = len(calc.need(object_text, ignore_goals=True)["short"]["items"])
+    except Exception:                                   # noqa: BLE001 - 没有仓库快照、游戏数据：材料这一项不说
+        pass
+    ok = known and total > 0
+    return {"done": round(done, 2) if ok else None, "total": total if ok else None,
+            "gap": goals._short_text(v.get("short") or []) or None, "materials_short": short_kinds}
+
+
+def alerts() -> list[dict]:
+    """要用户处理的事（面板最上面的提示条）：{kind, text, ask}。text 是给玩家看的一句话，ask 是点了填进输入框的话。"""
+    out = []
+    from maapilot.tools import guard
+    stop = _safe(guard.stopped)
+    if stop:
+        out.append({"kind": "guard", "text": "合成玉或源石有一笔没经你同意的减少，日常已暂停",
+                    "ask": "合成玉或源石有没经同意的减少，日常停了，帮我看看是怎么回事"})
+    from maapilot.flows import daily
+    op = _safe(daily.open_brief)
+    if op and not _safe(daily.running):
+        h = _daily_handoff(op.get("run_id"))
+        if h:
+            out.append({"kind": "handoff", "text": f"日常停在「{h}」，还没接着跑", "ask": f"日常停在「{h}」了，帮我处理一下再接着跑"})
+        elif not stop:
+            out.append({"kind": "daily_open", "text": "上一次日常跑完了，还没收尾" + ("（已超过 6 小时）" if op.get("stale") else ""),
+                        "ask": "把上一次没收尾的日常做完"})
+    from maapilot.tools import doctor
+    li = _safe(doctor.low_integrity_brief)
+    if li:
+        out.append({"kind": "low_integrity", "text": "项目文件夹的权限被改过，游戏里的任务都会失败",
+                    "ask": "MaaPilot 说项目文件夹的权限被改过、任务都会失败，怎么修？"})
+    return out
+
+
+def _daily_handoff(run_id) -> str | None:
+    """没收尾的那次日常停下交回时，停在哪一项（玩家看的名字）；没交回 → None。"""
+    from maapilot.flows import report
+    from maapilot.tools import common
+    if not run_id:
+        return None
+    d = common.read_json(report.json_path(str(run_id))) or {}
+    h = d.get("handoff")
+    if not isinstance(h, dict):
+        return None
+    return report.label(str(h.get("task") or "")) or None
 
 
 def state(screen: Screen, streamer=None) -> dict:
@@ -280,6 +407,7 @@ def state(screen: Screen, streamer=None) -> dict:
             "running": _safe(running_command),
             "daily": _safe(daily_state, {"running": None, "open": None}),
             "goals": _safe(goals_state, []),
+            "alerts": _safe(alerts, []),
             "commands": _safe(recent_commands, []),
             "screen": shot}
 
