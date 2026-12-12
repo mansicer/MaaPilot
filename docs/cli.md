@@ -79,6 +79,7 @@
 | `host status` / `host install <claude\|codex>` | 否（`install codex` 改 Codex 的用户设置） | 放行 |
 | `report show / latest / list / write` | 否 | 放行 |
 | `monitor [--host H] [--port P] [--fps N] [--idle-exit S] [--demo <文件夹>]` | 只读看板的数据后端（视频流 / 截图 / 状态），**不拿锁**；DSH 插件在侧栏「游戏画面」里按需启动它（agent 一般不用跑） | 放行 |
+| `panel add / list / remove` | 否（只写 `private/panels.json`：「游戏画面」下面用户要的面板） | 放行 |
 
 权限规则是 `maapilot` 整个放行、只列例外，表里没列的新命令也放行。
 "放行"的命令不弹确认；"询问"的（`guard allow`，还有开发用的 `dev`）每次都弹宿主的确认（Claude Code 的 `ask`、Codex 的 `prompt`）。
@@ -1196,10 +1197,40 @@ Codex 看 `$CODEX_HOME/config.toml` 的 `[projects."<路径>"] trust_level`（�
 打开标签时由插件按需启动（带 `--idle-exit 600`），所以 agent 一般不用跑它。只读：不点、不改任何东西，不拿锁。
 
 - `GET /api/state`：正在用模拟器的命令、日常、进行中的目标、最近的命令、画面来源（JSON）。
+- `GET /api/panels`：面板的数据：内置的理智与剿灭、官方活动、卫戍协议（没有数据的是 `null`），加上 `panel add` 建的面板，每行的值已经排好版（取不到是 `null`，面板上显示「暂无数据」）。
+  面板显示哪些、什么顺序、收起没有，记在用户浏览器里，这里不管。
 - `GET /api/screen.jpg`：最新一帧截图；`GET /api/stream`：实时视频流（H.264），开不了时 503，面板退回截图。
 - `--fps N`：视频每秒几帧（默认 30；`0` 只截图）。`--idle-exit S`：这么多秒没人访问就自己停（默认 0，不停）。
   `--host`：默认只监听本机。`--demo <文件夹>`：不连模拟器，循环播放文件夹里的截图。
 - 第一次用视频时会联网下载一个小组件到 `.tools/scrcpy/`。同一个端口只能开一个：第二个返回 `port_busy`（退出码 2）。退出后 `data`：`{url, stopped, ran_s}`。
+
+## panel —— 「游戏画面」下面的面板（不碰模拟器）
+
+DSH 侧栏「游戏画面」下面的面板，除了内置的（日常、进行中的目标、最近操作、理智与剿灭、官方活动、卫戍协议），用户还能让你建一个：
+`panel add` 把定义写进 `private/panels.json`，面板上每一行的值由程序从下面这几种现成的数据里取（只读；不能写别的）。新建的面板自动出现在用户的面板最下面。
+
+| 命令 | 做什么 |
+|---|---|
+| `panel add --title <标题> --row "<名字>=<数据>" [--row …] [--ask "<一句话>"] [--id <编号>]` | 加一个面板。`--title` 最多 12 个字；`--row` 写 1–8 次，名字最多 8 个字；`--ask` 是用户点面板上的提问按钮时填进输入框的一句话（最多 60 个字，可不写）。同编号（`--id`）或同标题的面板已经有了就改它。最多 12 个面板。`data`：`{panel: {id, title, rows: [{label, source, value}], ask}, replaced, count}` |
+| `panel list` | 现有的面板、每行现在的值，和能用的数据（`sources`） |
+| `panel remove <编号>` | 删掉一个面板（用户在面板上点「移除」只是在他自己的浏览器里不显示，不删定义） |
+
+每行的 `<数据>`（`value` 是面板上显示的那句话；取不到是 `null`，面板显示「暂无数据」）：
+
+| 数据 | 显示 |
+|---|---|
+| `sanity` | 理智：按上次读到的数每 6 分钟加 1 推算，`约 89/130，今天 14:32 回满` / `130/130，已回满` |
+| `annihilation` | 本周剿灭：`本周 800/1800 合成玉` / `本周已拿满（1800/1800 合成玉）` / `本周还没打` |
+| `daily` | 上一次日常：`今天 04:40，已完成` / `今天 04:40，有 2 项没做成` / `正在进行` / `跑完了，还没收尾` |
+| `stronghold` | 最近一局卫戍协议：`今天 02:07，规程等级10，第 14 回合失败`（`通关`；还没结算的是 `没有结算`） |
+| `goal:<目标标题>` | 目标的状态：`进行中` / `进行中，剩 3 天` / `暂停` / `已到期`；已经挪进 goals-done.md 的是 `已完成` / `已放弃`。标题写完整的或唯一的开头 |
+| `goal-note:<目标标题>` | 目标"分解与进展"里最新的一条（去掉开头的日期，最多 40 个字） |
+| `depot:<物品名>` | 仓库里有多少（上一次读仓库的数）：`8` / `315.6 万`；仓库识别认得、没读到的是 `0`，认不了的（合成玉之类）是 `null` |
+| `operator:<干员名>` | 练度：`精2 80级，技能 7 级，三技能专三`（技能、专精读不到就不写） |
+
+退出码：0 成功；2 写错了（`error.code`：`bad_row`、`unknown_source`、`missing_arg`、`unexpected_arg`、`unknown_item`、`unknown_operator`、`unknown_goal`、
+`bad_title`、`title_too_long`、`label_too_long`、`ask_too_long`、`bad_id`、`no_rows`、`too_many_rows`、`too_many_panels`、`unknown_panel`；`hint` 列出能用的数据）；
+1 `panels_unreadable`（`private/panels.json` 坏了，删掉重新加）。
 
 ## private/ 文件
 
@@ -1222,6 +1253,7 @@ private/
   debug/             MaaFramework 调试输出、快捷操作失败时的截图
   guard/             snapshot.json  allowances.jsonl  stop.json  dirty.json
   feedback/          反馈草稿和发过的反馈：<编号>/bundle/ 是要上传的全部内容，<编号>/state.json 是本机的记录（不上传）；agent 写的会话经过也先放这里
+  panels.json        「游戏画面」下面 agent 建的面板（panel add / remove）
   memory/            用户偏好（MEMORY.md 是目录；.imported-from-claude 是从 Claude Code 自动记忆搬过一次的记号；.last-tidy 是上次整理的时间）
   maa-config/        本项目的 maa-cli 配置目录（MAA_CONFIG_DIR）：cli.toml  profiles/default.toml  tasks/maapilot-*.toml
   lock.json          模拟器锁

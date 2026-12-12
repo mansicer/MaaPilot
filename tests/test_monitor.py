@@ -119,7 +119,7 @@ def test_server_routes_and_token(private, tmp_path):
         screen.tick()
         code, ctype, body = _get(base + "/")              # 不出网页了：只回一段说明
         assert code == 200 and ctype.startswith("application/json")
-        assert json.loads(body) == {"service": "maapilot-monitor", "api": ["api/state", "api/screen.jpg", "api/stream"]}
+        assert json.loads(body) == {"service": "maapilot-monitor", "api": ["api/state", "api/panels", "api/screen.jpg", "api/stream"]}
         assert _get(base + "/index.html")[0] == 404
         code, ctype, body = _get(base + "/api/state")
         assert code == 200 and json.loads(body)["screen"]["source"] == "demo"

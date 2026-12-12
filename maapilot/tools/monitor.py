@@ -1,6 +1,6 @@
 """`maapilot monitor`：只读看板的数据后端，给 DSH 插件（plugins/dsh）用：插件在 DSH 侧栏的「游戏画面」标签里
 自己画整个面板（游戏画面，下面放日常、进行中的目标、最近的命令），把 DSH 的 /maapilot/api/* 代理到这里，没在跑时由插件按需启动。
-这里不出网页，只给数据：GET /api/state（JSON）、/api/screen.jpg（最新一帧）、/api/stream（H.264 视频流）；GET / 只回一段说明。
+这里不出网页，只给数据：GET /api/state（JSON）、/api/panels（面板的数据，maapilot.tools.panels）、/api/screen.jpg（最新一帧）、/api/stream（H.264 视频流）；GET / 只回一段说明。
 `--idle-exit <秒>`：这么久没有请求、也没人在看视频流就自己停（插件启动时带 600）。
 
 只读：不点、不改任何东西，也不拿模拟器的锁。画面首选视频流（`monitor_stream`：scrcpy 的服务端在模拟器里编 H.264，
@@ -315,7 +315,7 @@ class MonitorServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-INDEX = json.dumps({"service": "maapilot-monitor", "api": ["api/state", "api/screen.jpg", "api/stream"]}).encode()
+INDEX = json.dumps({"service": "maapilot-monitor", "api": ["api/state", "api/panels", "api/screen.jpg", "api/stream"]}).encode()
 
 
 def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda: None):
@@ -355,6 +355,10 @@ def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda:
                 self._send(200, INDEX, "application/json; charset=utf-8")
             elif u.path == "/api/state":
                 body = json.dumps(state(screen, streamer), ensure_ascii=False, default=str).encode("utf-8")
+                self._send(200, body, "application/json; charset=utf-8")
+            elif u.path == "/api/panels":
+                from maapilot.tools import panels
+                body = json.dumps(panels.api(), ensure_ascii=False, default=str).encode("utf-8")
                 self._send(200, body, "application/json; charset=utf-8")
             elif u.path == "/api/screen.jpg":
                 frame, _ = screen.snapshot()

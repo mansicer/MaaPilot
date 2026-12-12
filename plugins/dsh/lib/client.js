@@ -21,6 +21,7 @@ const API=`/maapilot/api/`;
 const DSH=`/maapilot/_dsh/`;
 const POLL_MS=2000;
 const SCHED_MS=30000;
+const PANELS_MS=15000;
 /** Below the 16:9 screen at full width, at least this much height left → show the info panels. */
 const INFO_MIN=160;
 const FETCH={cache:`no-store`,credentials:`same-origin`};
@@ -43,9 +44,30 @@ const CSS=`.dsh-maapilot-root{position:relative;display:flex;flex-direction:colu
 .dsh-maapilot-estat{left:6px;top:6px}
 .dsh-maapilot-info{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;padding:8px;overflow-y:auto;scrollbar-width:thin}
 .dsh-maapilot-panel{flex:none;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);padding:8px 12px;font-size:12px;line-height:1.5}
-.dsh-maapilot-panel.dsh-maapilot-cmds{flex:1 0 auto}
 .dsh-maapilot-panel h3{margin:0 0 4px;font-size:12px;font-weight:500;color:var(--dsw-alias-label-tertiary);display:flex;align-items:center;gap:8px}
-.dsh-maapilot-panel h3 .dsh-maapilot-ask{margin-left:auto}
+.dsh-maapilot-panel.dsh-maapilot-folded h3{margin:0}
+.dsh-maapilot-head{flex:auto;min-width:0;display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;border-radius:4px;outline:none}
+.dsh-maapilot-head:hover,.dsh-maapilot-head:focus-visible{color:var(--dsw-alias-label-primary)}
+.dsh-maapilot-head span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsh-maapilot-chev{flex:none;transition:transform .15s}
+.dsh-maapilot-grip{flex:none;display:flex;align-items:center;margin-left:-6px;padding:2px;border-radius:4px;cursor:grab;touch-action:none;color:var(--dsw-alias-label-tertiary);opacity:.55}
+.dsh-maapilot-grip:hover{opacity:1;color:var(--dsw-alias-label-primary)}
+.dsh-maapilot-dragging,.dsh-maapilot-dragging *{cursor:grabbing!important;user-select:none}
+.dsh-maapilot-panel.dsh-maapilot-lifted{box-shadow:0 10px 28px rgba(0,0,0,.45);border-color:var(--dsw-alias-border-l1,var(--dsw-alias-border-l2))}
+.dsh-maapilot-folded .dsh-maapilot-chev{transform:rotate(-90deg)}
+.dsh-maapilot-sum{color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:16px}
+.dsh-maapilot-menuwrap{position:relative;flex:none;display:flex}
+.dsh-maapilot-more{cursor:pointer;font:inherit;font-size:13px;line-height:1;padding:2px 6px;border:0;border-radius:4px;background:none;color:var(--dsw-alias-label-tertiary)}
+.dsh-maapilot-more:hover,.dsh-maapilot-more[aria-expanded=true]{background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.dsh-maapilot-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:10;min-width:96px;display:flex;flex-direction:column;padding:4px;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.dsh-maapilot-menu.dsh-maapilot-left{left:0;right:auto}
+.dsh-maapilot-menu button{text-align:left;cursor:pointer;font:inherit;font-size:12px;font-weight:400;line-height:1.5;padding:3px 8px;border:0;border-radius:4px;background:none;color:var(--dsw-alias-label-primary);white-space:nowrap}
+.dsh-maapilot-menu button:hover:not(:disabled){background:var(--dsw-alias-bg-base)}
+.dsh-maapilot-menu button:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
+.dsh-maapilot-menu hr{border:0;border-top:.5px solid var(--dsw-alias-border-l2);margin:4px 2px}
+.dsh-maapilot-addwrap{flex:none;align-self:flex-start}
+.dsh-maapilot-kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:2px 0}
+.dsh-maapilot-kv>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-maapilot-muted{color:var(--dsw-alias-label-tertiary)}
 .dsh-maapilot-goal{padding:6px 0;border-top:.5px solid var(--dsw-alias-border-l2)}
 h3+.dsh-maapilot-goal{border-top:0}
@@ -144,14 +166,198 @@ function scheduleLines(sched){
   if(!items.length)return h(`div`,{className:cx(`muted`)},`未设置定时`);
   const on=items.filter(t=>t.status===`active`);
   if(!on.length)return h(`div`,{className:cx(`muted`)},`定时已暂停`);
-  const daily=on.filter(t=>t.kind===`daily`).map(t=>t.time).sort();
-  const when=[daily.length?`每天 ${daily.join(`、`)}`:``,...on.filter(t=>t.kind!==`daily`).map(t=>
-    t.kind===`weekly`?`每周${(t.weekdays||[]).map(w=>WEEK[w]||w).join(`、`)} ${t.time}`:`已设置定时`)]
+  // DSH stores a schedule as daily / weekly, or as an iCalendar rule (DTSTART…T044000 + RRULE:FREQ=DAILY|WEEKLY;BYDAY=…).
+  const BYDAY={MO:1,TU:2,WE:3,TH:4,FR:5,SA:6,SU:7};
+  const shape=t=>{
+    if(t.kind===`daily`||t.kind===`weekly`)return{freq:t.kind,time:t.time,days:t.weekdays||[]};
+    const e=String(t.expression||``),m=e.match(/DTSTART[^:]*:\d{8}T(\d\d)(\d\d)/),f=e.match(/FREQ=(DAILY|WEEKLY)/);
+    const days=((e.match(/BYDAY=([A-Z,]+)/)||[])[1]||``).split(`,`).map(d=>BYDAY[d]).filter(Boolean);
+    return m&&f?{freq:f[1].toLowerCase(),time:`${m[1]}:${m[2]}`,days}:{freq:`other`};
+  };
+  const shapes=on.map(shape);
+  const daily=[...new Set(shapes.filter(x=>x.freq===`daily`).map(x=>x.time))].sort();
+  const weekly=[...new Set(shapes.filter(x=>x.freq===`weekly`).map(x=>`每周${x.days.map(w=>WEEK[w]||w).join(`、`)} ${x.time}`))];
+  const when=[daily.length?`每天 ${daily.join(`、`)}`:``,...weekly,shapes.some(x=>x.freq===`other`)?`其他定时`:``]
     .filter(Boolean).join(`；`);
   const next=on.map(t=>t.next).filter(Boolean).sort()[0];
   return h(React.Fragment,null,h(`div`,null,`${when} 自动运行`),
     next?h(`div`,{className:cx(`muted`)},`下次：${dayOf(next)} ${hm(next)}`):null);
 }
+
+// ---- Panel layout (per device, in localStorage; nothing is written to the backend) and the newer panels' contents.
+// Ids: the built-in ones below and `custom:<id>` for panels from /api/panels' `custom`.
+const LAYOUT_KEY=`dsh-maapilot.layout.v1`;
+const BUILTIN_IDS=[`daily`,`goals`,`commands`,`sanity`,`events`,`stronghold`];
+const DEFAULT_ORDER=[`daily`,`goals`,`commands`];
+const PANEL_NAMES={daily:`日常`,goals:`进行中的目标`,commands:`最近操作`,sanity:`理智与剿灭`,events:`官方活动`,stronghold:`卫戍协议`};
+const NO_DATA=`暂无数据`;
+const LOADING=`加载中…`;
+const strList=a=>Array.isArray(a)?[...new Set(a.filter(x=>typeof x===`string`&&x!==``))]:null;
+/** Stored layout `{order, collapsed, removed}` from localStorage's text; anything unreadable falls back to the defaults. */
+function parseLayout(raw){
+  let o=null;
+  try{o=raw?JSON.parse(raw):null}catch{}
+  if(!o||typeof o!==`object`||Array.isArray(o))o={};
+  const collapsed={};
+  if(o.collapsed&&typeof o.collapsed===`object`&&!Array.isArray(o.collapsed))
+    for(const k of Object.keys(o.collapsed))if(o.collapsed[k]===true)collapsed[k]=true;
+  return{order:strList(o.order)||DEFAULT_ORDER.slice(),collapsed,removed:(strList(o.removed)||[]).filter(x=>x.startsWith(`custom:`))};
+}
+function readLayout(){try{return parseLayout(window.localStorage.getItem(LAYOUT_KEY))}catch{return parseLayout(null)}}
+function writeLayout(l){try{window.localStorage.setItem(LAYOUT_KEY,JSON.stringify(l))}catch{}}
+/** Stored order plus custom panels new to this device (neither stored nor removed here), appended. Unknown ids are kept. */
+function fullOrder(layout,customIds){
+  const o=layout.order.slice();
+  for(const id of customIds)if(!o.includes(id)&&!layout.removed.includes(id))o.push(id);
+  return o;
+}
+/** The panels to draw, in order: unknown / missing ids skipped. */
+function shownIds(layout,customIds){
+  const known=new Set([...BUILTIN_IDS,...customIds]);
+  return fullOrder(layout,customIds).filter(id=>known.has(id));
+}
+/** Swap a shown panel with its shown neighbour (dir -1 up, +1 down); ids not shown keep their place. */
+function movePanel(layout,customIds,id,dir){
+  const full=fullOrder(layout,customIds),shown=shownIds(layout,customIds);
+  const i=shown.indexOf(id),j=i+dir;
+  if(i<0||j<0||j>=shown.length)return layout;
+  const a=full.indexOf(id),b=full.indexOf(shown[j]);
+  full[a]=shown[j];full[b]=id;
+  return Object.assign({},layout,{order:full});
+}
+/** Put a shown panel right before another shown panel (beforeId), or after the last shown one (beforeId null). */
+function placePanel(layout,customIds,id,beforeId){
+  const shown=shownIds(layout,customIds);
+  if(!shown.includes(id)||id===beforeId)return layout;
+  const full=fullOrder(layout,customIds).filter(x=>x!==id);
+  const rest=shown.filter(x=>x!==id);
+  const at=beforeId&&rest.includes(beforeId)?full.indexOf(beforeId):rest.length?full.indexOf(rest[rest.length-1])+1:full.length;
+  full.splice(at,0,id);
+  const same=full.length===layout.order.length&&full.every((x,k)=>x===layout.order[k]);
+  return same?layout:Object.assign({},layout,{order:full});
+}
+function removePanel(layout,customIds,id){
+  const collapsed=Object.assign({},layout.collapsed);delete collapsed[id];
+  const removed=id.startsWith(`custom:`)&&!layout.removed.includes(id)?layout.removed.concat([id]):layout.removed;
+  return{order:fullOrder(layout,customIds).filter(x=>x!==id),collapsed,removed};
+}
+function addPanel(layout,customIds,id){
+  const order=fullOrder(layout,customIds).filter(x=>x!==id);order.push(id);
+  return Object.assign({},layout,{order,removed:layout.removed.filter(x=>x!==id)});
+}
+function toggleFolded(layout,id){
+  const collapsed=Object.assign({},layout.collapsed);
+  if(collapsed[id])delete collapsed[id];else collapsed[id]=true;
+  return Object.assign({},layout,{collapsed});
+}
+/** /api/panels answer, or null when it does not look like one. Custom panels without a usable id are dropped. */
+function cleanPanels(d){
+  if(!d||typeof d!==`object`||!d.builtin||typeof d.builtin!==`object`||!Array.isArray(d.custom))return null;
+  const custom=d.custom.filter(c=>c&&typeof c.id===`string`&&c.id!==``).map(c=>({
+    id:c.id,title:typeof c.title===`string`&&c.title?c.title:`自定义面板`,
+    rows:Array.isArray(c.rows)?c.rows.filter(r=>r&&typeof r===`object`).map(r=>({label:String(r.label??``),value:r.value==null?null:String(r.value)})):[],
+    ask:typeof c.ask===`string`&&c.ask.trim()?c.ask:null,
+  }));
+  return{builtin:d.builtin,custom};
+}
+const isToday=iso=>dayOf(iso)!==``&&dayOf(iso)===dayOf(Date.now());
+/** "14:32" today, else "12 月 11 日 14:32". */
+const whenShort=iso=>isToday(iso)?hm(iso):[dayOf(iso),hm(iso)].filter(Boolean).join(` `);
+const past=(iso,now)=>{const t=new Date(iso).getTime();return !isNaN(t)&&t<=now};
+/** Events still going or upcoming, soonest first (the list may be a little stale). */
+const liveEvents=(ev,now)=>(ev&&Array.isArray(ev.items)?ev.items:[]).filter(it=>it&&!(it.end&&past(it.end,now))).slice(0,6);
+const eventWhen=(it,now)=>{
+  const s=!it.start||past(it.start,now)?(it.end?`进行中 · 到 ${dayOf(it.end)} ${hm(it.end)}`:`进行中`):`${dayOf(it.start)} ${hm(it.start)} 开始`;
+  return(it.kind===`maintenance`?`维护 · `:``)+s;
+};
+/** Sanity now, projected from the snapshot (+1 per 6 min up to max). */
+const sanityEst=(s,now)=>{
+  const t=new Date(s.at).getTime(),cur=Number(s.current)||0,max=Number(s.max)||0;
+  return isNaN(t)||cur>=max?cur:Math.min(max,cur+Math.max(0,Math.floor((now-t)/360000)));
+};
+/** "约 95 / 210" (projected), or "210 / 210". */
+const sanityNow=(s,now)=>{const e=sanityEst(s,now);return(e>s.current&&e<s.max?`约 `:``)+`${e} / ${s.max}`};
+const annText=a=>`本周 ${a.orundum} / ${a.cap} 合成玉`+(a.capped?`（已满）`:``);
+const gameText=g=>String(g.title||``)+(g.result?` · ${g.result}`:``);
+const rowText=r=>`${r.label}：${r.value==null?NO_DATA:r.value}`;
+
+/** One line for a collapsed panel. `st` is /api/state (null before the first answer), `pn` is /api/panels (undefined while loading). */
+function panelSummary(id,st,pn,now){
+  if(BUILTIN_IDS.slice(0,3).includes(id)&&!st)return LOADING;
+  if(id===`daily`){
+    const d=st.daily||{};
+    if(d.running)return`运行中`+(stepName(d.running.step)?` · ${stepName(d.running.step)}`:``);
+    if(d.open)return`等待收尾`;
+    const ld=d.last;
+    if(ld&&ld.at)return`上次 ${whenShort(ld.at)} · ${ld.ok?`全部完成`:ld.failed?`${ld.failed} 项未完成`:`未完成`}`;
+    return`还没有运行记录`;
+  }
+  if(id===`goals`){
+    const n=Array.isArray(st.goals)?st.goals.length:0;
+    return n?`${n} 个进行中`:`没有进行中的目标`;
+  }
+  if(id===`commands`){
+    const r=st.running;
+    if(r&&label(r.job||r.owner))return`${label(r.job||r.owner)} · 进行中`;
+    const c=Array.isArray(st.commands)?st.commands[0]:null;
+    if(!c)return`暂无记录`;
+    const key=keyArg(c);
+    return`${label(c.command)}${key?` `+key:``}${c.ok===false?` · 失败`:``} · ${whenShort(c.at)}`;
+  }
+  if(pn===void 0)return LOADING;
+  const b=pn&&pn.builtin||{};
+  if(id===`sanity`){
+    const s=b.sanity;
+    if(!s)return NO_DATA;
+    return`理智 ${sanityNow(s,now)}`+(s.annihilation?` · 剿灭 ${s.annihilation.orundum} / ${s.annihilation.cap}`:``);
+  }
+  if(id===`events`){
+    const items=liveEvents(b.events,now);
+    if(!items.length)return NO_DATA;
+    return(items[0].kind===`maintenance`?`维护 · `:``)+items[0].title+(items.length>1?` 等 ${items.length} 项`:``);
+  }
+  if(id===`stronghold`){
+    const g=b.stronghold&&Array.isArray(b.stronghold.games)?b.stronghold.games[0]:null;
+    return g?`${gameText(g)} · ${whenShort(g.at)}`:NO_DATA;
+  }
+  const c=(pn&&pn.custom||[]).find(x=>`custom:${x.id}`===id);
+  return c&&c.rows.length?rowText(c.rows[0]):NO_DATA;
+}
+
+const noData=()=>h(`div`,{className:cx(`muted`)},NO_DATA);
+function sanityBody(s,now){
+  if(!s)return noData();
+  const rows=[h(`div`,{key:`s`},`理智 ${sanityNow(s,now)}`)];
+  if(sanityEst(s,now)>=s.max||s.full_at&&past(s.full_at,now))rows.push(h(`div`,{key:`f`,className:cx(`muted`)},`已回满`));
+  else if(s.full_at)rows.push(h(`div`,{key:`f`,className:cx(`muted`)},`预计 ${dayOf(s.full_at)} ${hm(s.full_at)} 回满`));
+  const a=s.annihilation;
+  rows.push(h(`div`,{key:`a`},`剿灭：`,a?annText(a):h(`span`,{className:cx(`muted`)},NO_DATA)));
+  if(s.at)rows.push(h(`div`,{key:`t`,className:cx(`muted`)},`记录于 ${whenShort(s.at)}`));
+  return rows;
+}
+function eventsBody(ev,now){
+  const items=liveEvents(ev,now);
+  if(!items.length)return noData();
+  return items.map((it,i)=>h(`div`,{key:i,className:cx(`goal`)},
+    h(`div`,{className:cx(`goal-t`)},String(it.title||``)),h(`div`,{className:cx(`muted`)},eventWhen(it,now))));
+}
+function strongholdBody(sh){
+  const games=sh&&Array.isArray(sh.games)?sh.games.slice(0,5):[];
+  if(!games.length)return noData();
+  return games.map((g,i)=>h(`div`,{key:i,className:cx(`kv`)},
+    h(`span`,null,String(g.title||``),g.result?h(`span`,{className:cx(`muted`)},` · ${g.result}`):null),
+    h(`span`,{className:cx(`when`)},whenShort(g.at))));
+}
+function customRows(c){
+  if(!c.rows.length)return noData();
+  return c.rows.map((r,i)=>h(`div`,{key:i,className:cx(`kv`)},h(`span`,{className:cx(`muted`)},r.label),
+    h(`span`,{className:r.value==null?cx(`muted`):void 0},r.value==null?NO_DATA:r.value)));
+}
+const Grip=()=>h(`svg`,{width:10,height:12,viewBox:`0 0 10 12`,"aria-hidden":true},
+  [2,6,10].flatMap(y=>[3,7].map(x=>h(`circle`,{key:`${x}-${y}`,cx:x,cy:y,r:1,fill:`currentColor`}))));
+const Chevron=()=>h(`svg`,{width:12,height:12,viewBox:`0 0 12 12`,fill:`none`,"aria-hidden":true,className:cx(`chev`)},
+  h(`path`,{d:`M3 4.5l3 3 3-3`,stroke:`currentColor`,strokeWidth:1.3,strokeLinecap:`round`,strokeLinejoin:`round`}));
+// ---- end of panel helpers
 
 // ---- H.264 from /api/stream: [4-byte length][1-byte kind: 0 config, 1 key frame, 2 delta][Annex B], decoded by WebCodecs.
 const hex2=b=>b.toString(16).padStart(2,`0`);
@@ -257,6 +463,51 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     load();
     return()=>{stop=true;ctl.abort();clearTimeout(timer)};
   },[visible,canDraft]);
+
+  // /api/panels (sanity, events, stronghold, custom panels): when shown and every 15 s; a failed fetch keeps the last answer.
+  const [pn,setPn]=useState(void 0);            // undefined while loading, null when there is none
+  useEffect(()=>{
+    if(!visible||!tall)return;
+    let stop=false,timer=0;
+    const ctl=new AbortController();
+    const load=async()=>{
+      let d=null;
+      try{const r=await fetch(API+`panels`,Object.assign({signal:ctl.signal},FETCH));d=r.ok?cleanPanels(await r.json()):null}catch{}
+      if(stop)return;
+      setPn(p=>d||(p===void 0?null:p));
+      timer=setTimeout(load,PANELS_MS);
+    };
+    load();
+    return()=>{stop=true;ctl.abort();clearTimeout(timer)};
+  },[visible,tall,attempt]);
+
+  // Which panels, in what order, folded or not: this device only.
+  const [layout,setLayout]=useState(readLayout);
+  const changeLayout=useCallback(fn=>setLayout(l=>{const n=fn(l);if(n!==l)writeLayout(n);return n}),[]);
+  useEffect(()=>{
+    if(typeof window===`undefined`)return;
+    const on=e=>{if(e.key===LAYOUT_KEY)setLayout(parseLayout(e.newValue))};   // changed in another window
+    window.addEventListener(`storage`,on);
+    return()=>window.removeEventListener(`storage`,on);
+  },[]);
+  // The open ⋯ / add menu (a panel id or `add`): closed by a click outside it or Escape.
+  const [menu,setMenu]=useState(null);
+  useEffect(()=>{
+    if(!menu||typeof document===`undefined`)return;
+    const down=e=>{
+      const w=e.target&&e.target.closest?e.target.closest(`[data-dsh-maapilot-menu]`):null;
+      if(!w||w.getAttribute(`data-dsh-maapilot-menu`)!==menu)setMenu(null);
+    };
+    const key=e=>{if(e.key===`Escape`)setMenu(null)};
+    document.addEventListener(`pointerdown`,down,true);
+    document.addEventListener(`keydown`,key);
+    return()=>{document.removeEventListener(`pointerdown`,down,true);document.removeEventListener(`keydown`,key)};
+  },[menu]);
+  const menuRef=useCallback(el=>{if(el&&el.scrollIntoView)el.scrollIntoView({block:`nearest`})},[]);
+  // Drag to reorder: press the grip and move. The lifted panel follows the pointer; the others slide aside to show
+  // where it will land; on release it glides into that slot and the new order is saved.
+  const infoRef=useRef(null);
+  const [drag,setDrag]=useState(null);   // {id, from, to, dy, shift:{id:px}, settling} while dragging
 
   // Screenshot about every second while the video is off; a failed fetch keeps the last picture.
   useEffect(()=>{
@@ -450,13 +701,104 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
       h(`span`,{className:cx(`when`)},hm(c.at)+(c.duration_s?` · `+dur(c.duration_s):``))));
   });
 
-  return h(`div`,{ref:rootRef,className:cx(`root`,`tall`)},screen,
-    h(`div`,{className:cx(`info`)},
-      h(`div`,{className:cx(`panel`)},h(`h3`,null,`日常`),h(`div`,null,dailyRows)),
-      h(`div`,{className:cx(`panel`)},h(`h3`,null,`进行中的目标`,
-        canDraft?h(`button`,{type:`button`,className:cx(`ask`),onClick:()=>ask(`我想加一个目标：`)},`＋ 添加目标`):null),goalRows),
-      h(`div`,{className:cx(`panel`,`cmds`)},h(`h3`,null,`最近操作`),
-        feed.length?feed:h(`div`,{className:cx(`day`)},st?`暂无记录`:`加载中…`))));
+  // ---- The panels this device shows, each foldable, with a ⋯ menu (上移 / 下移 / 移除); then 添加面板.
+  const now=Date.now();
+  const customs=pn&&pn.custom||[];
+  const customIds=customs.map(c=>`custom:${c.id}`);
+  const shown=shownIds(layout,customIds);
+  const b=pn&&pn.builtin||{};
+  const later=x=>pn===void 0?h(`div`,{className:cx(`muted`)},LOADING):x;
+  const pick=(id,fn)=>{setMenu(null);changeLayout(l=>fn(l,customIds,id))};
+  const frame=(id,title,body,action)=>{
+    const folded=!!layout.collapsed[id],i=shown.indexOf(id);
+    const toggle=()=>changeLayout(l=>toggleFolded(l,id));
+    const startDrag=e=>{
+      if(e.button!==void 0&&e.button!==0)return;
+      const box=infoRef.current;if(!box||drag)return;
+      e.preventDefault();setMenu(null);
+      const el=e.currentTarget;try{el.setPointerCapture(e.pointerId)}catch{}
+      // Where every panel sits now, in the scroll box's content coordinates.
+      const br=box.getBoundingClientRect();
+      const meta=[...box.querySelectorAll(`[data-dsh-maapilot-panel]`)].map(p=>{const r=p.getBoundingClientRect();
+        return{id:p.getAttribute(`data-dsh-maapilot-panel`),top:r.top-br.top+box.scrollTop,h:r.height}});
+      const from=meta.findIndex(m=>m.id===id);if(from<0)return;
+      const gap=meta.length>1?Math.max(0,meta[1].top-meta[0].top-meta[0].h):8,size=meta[from].h+gap;
+      const y0=e.clientY,s0=box.scrollTop;let y=y0,scroll=0,to=from,frame=0;
+      let last=``;
+      const layoutAt=()=>{
+        const dy=Math.round(y-y0+box.scrollTop-s0),mid=meta[from].top+meta[from].h/2+dy;
+        to=meta.filter((m,j)=>j!==from&&m.top+m.h/2<mid).length;
+        const shift={};
+        meta.forEach((m,j)=>{if(from<to&&j>from&&j<=to)shift[m.id]=-size;else if(to<from&&j>=to&&j<from)shift[m.id]=size});
+        const key=`${dy}/${to}`;if(key===last)return;last=key;          // re-render only when something moved
+        setDrag({id,from,to,dy,shift,settling:false});
+      };
+      const tick=()=>{if(scroll)box.scrollTop+=scroll;layoutAt();frame=requestAnimationFrame(tick)};
+      frame=requestAnimationFrame(tick);
+      const move=ev=>{y=ev.clientY;const r=box.getBoundingClientRect();scroll=y<r.top+40?-10:y>r.bottom-40?10:0};
+      const end=ev=>{
+        cancelAnimationFrame(frame);
+        el.removeEventListener(`pointermove`,move);el.removeEventListener(`pointerup`,end);el.removeEventListener(`pointercancel`,end);
+        if(ev.type!==`pointerup`)to=from;
+        // Glide into the slot, then save the order (rendered without transitions so nothing jumps).
+        let slot=0;
+        if(to>from)for(let j=from+1;j<=to;j++)slot+=meta[j].h+gap;
+        else if(to<from)for(let j=to;j<from;j++)slot-=meta[j].h+gap;
+        setDrag(d=>d&&Object.assign({},d,{dy:slot,settling:true}));
+        setTimeout(()=>{
+          const others=meta.filter((m,j)=>j!==from).map(m=>m.id);
+          if(to!==from)changeLayout(l=>placePanel(l,customIds,id,others[to]||null));
+          setDrag(null);
+        },180);
+      };
+      el.addEventListener(`pointermove`,move);el.addEventListener(`pointerup`,end);el.addEventListener(`pointercancel`,end);
+    };
+    const lifted=drag&&drag.id===id;
+    const style=!drag?void 0:lifted?{transform:`translateY(${drag.dy}px)`,transition:drag.settling?`transform .18s ease`:`none`,
+        position:`relative`,zIndex:5}
+      :{transform:drag.shift[id]?`translateY(${drag.shift[id]}px)`:`none`,transition:`transform .18s ease`};
+    return h(`div`,{key:id,"data-dsh-maapilot-panel":id,style,className:cx(`panel`,folded&&`folded`,lifted&&`lifted`)},
+      h(`h3`,null,
+        h(`span`,{className:cx(`grip`),title:`拖动调整顺序`,onPointerDown:startDrag},h(Grip)),
+        h(`span`,{className:cx(`head`),role:`button`,tabIndex:0,"aria-expanded":!folded,onClick:toggle,
+          onKeyDown:e=>{if(e.key===`Enter`||e.key===` `){e.preventDefault();toggle()}}},h(Chevron),h(`span`,null,title)),
+        folded?null:action,
+        h(`span`,{className:cx(`menuwrap`),"data-dsh-maapilot-menu":id},
+          h(`button`,{type:`button`,className:cx(`more`),"aria-label":`更多`,"aria-haspopup":`menu`,"aria-expanded":menu===id,
+            onClick:()=>setMenu(m=>m===id?null:id)},`⋯`),
+          menu===id?h(`div`,{ref:menuRef,className:cx(`menu`),role:`menu`},
+            h(`button`,{type:`button`,role:`menuitem`,disabled:i<=0,onClick:()=>pick(id,(l,c,x)=>movePanel(l,c,x,-1))},`上移`),
+            h(`button`,{type:`button`,role:`menuitem`,disabled:i<0||i>=shown.length-1,onClick:()=>pick(id,(l,c,x)=>movePanel(l,c,x,1))},`下移`),
+            h(`button`,{type:`button`,role:`menuitem`,onClick:()=>pick(id,removePanel)},`移除`)):null)),
+      folded?h(`div`,{className:cx(`sum`)},panelSummary(id,st,pn,now))
+        :body);
+  };
+  const panel=id=>{
+    if(id===`daily`)return frame(id,PANEL_NAMES.daily,h(`div`,null,dailyRows));
+    if(id===`goals`)return frame(id,PANEL_NAMES.goals,goalRows,
+      canDraft?h(`button`,{type:`button`,className:cx(`ask`),onClick:()=>ask(`我想加一个目标：`)},`＋ 添加目标`):null);
+    if(id===`commands`)return frame(id,PANEL_NAMES.commands,feed.length?feed:h(`div`,{className:cx(`day`)},st?`暂无记录`:LOADING));
+    if(id===`sanity`)return frame(id,PANEL_NAMES.sanity,later(sanityBody(b.sanity,now)));
+    if(id===`events`)return frame(id,PANEL_NAMES.events,later(eventsBody(b.events,now)));
+    if(id===`stronghold`)return frame(id,PANEL_NAMES.stronghold,later(strongholdBody(b.stronghold)));
+    const c=customs.find(x=>`custom:${x.id}`===id);
+    if(!c)return null;
+    return frame(id,c.title,customRows(c),
+      canDraft&&c.ask?h(`button`,{type:`button`,className:cx(`ask`),title:c.ask,onClick:()=>ask(c.ask)},`提问`):null);
+  };
+  const addable=[...BUILTIN_IDS.filter(id=>!shown.includes(id)).map(id=>[id,PANEL_NAMES[id]]),
+    ...customs.filter(c=>!shown.includes(`custom:${c.id}`)).map(c=>[`custom:${c.id}`,c.title])];
+  const adder=addable.length||canDraft?h(`div`,{key:`add`,className:cx(`menuwrap`,`addwrap`),"data-dsh-maapilot-menu":`add`},
+    h(`button`,{type:`button`,className:cx(`ask`),"aria-haspopup":`menu`,"aria-expanded":menu===`add`,
+      onClick:()=>setMenu(m=>m===`add`?null:`add`)},`＋ 添加面板`),
+    menu===`add`?h(`div`,{ref:menuRef,className:cx(`menu`,`left`),role:`menu`},
+      addable.map(([id,t])=>h(`button`,{key:id,type:`button`,role:`menuitem`,onClick:()=>pick(id,addPanel)},t)),
+      canDraft&&addable.length?h(`hr`,null):null,
+      canDraft?h(`button`,{type:`button`,role:`menuitem`,title:ASK_HINT,onClick:()=>{setMenu(null);ask(`帮我加一个面板：`)}},`新建自定义面板…`):null):null):null;
+
+  return h(`div`,{ref:rootRef,className:cx(`root`,`tall`,drag&&`dragging`)},screen,
+    h(`div`,{ref:infoRef,className:cx(`info`)},shown.map(panel),
+adder));
 }
 
 /** Tab chip: a small screen glyph before the title. */

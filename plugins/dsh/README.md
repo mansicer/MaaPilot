@@ -19,12 +19,37 @@ inside DSH's right sidebar.
     When the plugin is unloaded it stops only a process it started itself.
 - **Browser half (`lib/client.js`)**: the "游戏画面" tab draws the whole panel itself with React (no iframe) from the
   endpoints above. Its buttons put a sentence into the Session's composer (draft only, never sent).
+  Panels under the screen come from `/api/state` (every 2 s) and `/api/panels` (every 15 s), only while the page is
+  visible and the tab is tall enough. Each panel folds (click its title; folded shows one summary line) and has a ⋯ menu
+  (上移 / 下移 / 移除); "＋ 添加面板" adds a built-in or custom panel back. Which panels, their order and folding are
+  per device, in `localStorage["dsh-maapilot.layout.v1"]` = `{order: [ids], collapsed: {id: true}, removed: ["custom:<id>"]}`
+  (ids: `daily`, `goals`, `commands`, `sanity`, `events`, `stronghold`, `custom:<id>`; default
+  `["daily","goals","commands"]`; a custom panel neither stored nor removed on this device is appended). Nothing is
+  written to the backend.
 
 ## Backend details (`maapilot monitor`)
 
 - `GET /api/state`: `{now, version, running, daily:{running, open, last}, goals, commands, screen:{source, at, detail, stream}}`.
   `running` is the holder of the emulator lock (`since` = when it took the lock); `commands` are the newest entries of
   `private/log/`; `screen.source` is `live` / `file` (last screenshot file, emulator unreachable) / `demo` / `none`.
+- `GET /api/panels`: data for the panels under the screen (layout, order and collapsed state live in the browser's
+  localStorage; nothing here writes):
+  ```
+  {"builtin": {
+     "sanity": null | {current, max, at, full_at|null,
+                       annihilation: null | {orundum, cap, runs, capped, week}},
+     "events": null | {at, items: [{title, start|null, end|null, kind: "event"|"maintenance"}]},
+     "stronghold": null | {games: [{at, title, result|null}]}},
+   "custom": [{id, title, rows: [{label, value|null}], ask|null}]}
+  ```
+  `sanity` is the last snapshot (`private/state/sanity.json`; +1 per 6 min, `full_at` null when full), `annihilation`
+  this game week's record. `events`: news-cache windows (`private/state/news.json`) not yet ended, soonest first, max 6.
+  `stronghold`: newest 5 games from `private/stronghold/<start>.jsonl` (`title` = mode, `result` from the "result" end
+  line: 通关 / 第 N 回合失败, null when unknown or not settled). Each entry is null when there is no data, and one failing
+  source never breaks the others. `custom` comes from `private/panels.json`, written by `maapilot panel add/remove`
+  (agent-side); each row's `value` is resolved server-side from a fixed whitelist of read-only sources
+  (`maapilot/tools/panels.py` `SOURCES`) and is already a short Chinese string (null = no data). Panel ids for layout:
+  `daily`, `goals`, `commands`, `sanity`, `events`, `stronghold`, `custom:<id>`.
 - `GET /api/screen.jpg`: latest frame (JPEG, about one per second over a read-only connection); 404 until there is one.
   Paused while someone watches the stream.
 - `GET /api/stream`: H.264 as chunks of `[4-byte big-endian length][1-byte kind: 0 config, 1 key frame, 2 delta][Annex B]`;
