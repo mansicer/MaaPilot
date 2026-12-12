@@ -184,6 +184,69 @@ def test_unknown_level_does_not_erase_known_unlock():
     assert live_box.overlay({"泥岩": current}, None)["泥岩"] == current
 
 
+@needs_items
+def test_locked_module_expires_even_without_a_new_box(monkeypatch):
+    from maapilot.flows import goals
+    now = common.now().replace(microsecond=0)
+    monkeypatch.setattr(common, "now", lambda: now)
+    box(泥岩={"elite": 2, "level": 90})
+    live_box.record("泥岩", source="state op", modules={"X": 3, "Y": 0})
+    req = {"name": "泥岩", "requirements": {"module": 2}}
+
+    def check():
+        op = copilot_cmd.annotate_oper(req, copilot_cmd.load_box(), {})
+        return op["gaps"], op["unknown"], goals.verify("干员 泥岩 → 模组Y 1级")["verified"]
+
+    now += timedelta(hours=23)
+    assert check() == (["要γ模组，现在没有"], [], False)
+    live_box.record("泥岩", source="state op", modules={"X": 3})
+    now += timedelta(hours=1)
+    assert check() == ([], ["γ模组"], None)
+    assert copilot_cmd.load_box()["泥岩"]["live"]["parts"] == ["moduleX"]
+    assert not live_box.suspects()
+    live_box.record("泥岩", source="state op", modules={"Y": 0})
+    assert check() == (["要γ模组，现在没有"], [], False)
+    live_box.record("泥岩", source="state op", modules={"Y": 1})
+    assert check() == ([], [], True)
+
+
+def test_legacy_locked_module_expires_after_maa_refresh():
+    then = common.iso(common.now() - timedelta(days=2))
+    common.write_json(paths.STATE / "live.json", {"operators": {"泥岩": {
+        "at": then, "source": "state op", "modules": {"Y": 0}}}})
+    maa = {"泥岩": {"elite": 2, "level": 90}}
+    common.write_json(paths.STATE / "box.json", {"source": "maa", "at": common.iso(), "operators": maa})
+    assert copilot_cmd.load_box() == maa
+    assert live_box.overlay(maa, None) == maa
+    assert not live_box.suspects()
+
+
+@needs_items
+@pytest.mark.parametrize("level", [1, 2])
+def test_old_unlocked_module_proves_only_a_minimum(monkeypatch, level):
+    from maapilot.flows import goals
+    now = common.now()
+    box(泥岩={"elite": 2, "level": 90})
+    live_box.record("泥岩", source="state op", modules={"X": level, "Y": 3})
+    monkeypatch.setattr(common, "now", lambda: now + timedelta(days=2))
+
+    def check(required):
+        req = {"name": "泥岩", "requirements": {"module": 1, "module_level": required}}
+        op = copilot_cmd.annotate_oper(req, copilot_cmd.load_box(), {})
+        return op["gaps"], op["unknown"], goals.verify(f"干员 泥岩 → 模组X {required}级")["verified"]
+
+    assert check(level) == ([], [], True)
+    assert check(3) == ([], ["χ模组等级"], None)
+    assert goals.verify("干员 泥岩 → 模组Y 3级")["verified"] is True
+    ops, _ = calc.box_snapshot()
+    target = {"module": {"X": 3}}
+    _, frm, assumed = calc.operator_need("泥岩", target, {}, ops)
+    assert frm["module"]["X"] == level and any("模组X" in why for why in assumed)
+    assert not calc.operator_need("泥岩", target, {"module": {"X": 2}}, ops)[2]
+    live_box.record("泥岩", source="state op", modules={"X": level})
+    assert check(3) == ([f"要χ模组 3级，现在 {level}级"], [], False)
+
+
 def _brief_base():
     return {"setup_done": True, "guard_stop": None, "goals": [], "goals_active": 0, "last_daily": None,
             "schedule": {"installed": False, "times": []}, "news": {}, "sources": [], "unseen_problems": []}

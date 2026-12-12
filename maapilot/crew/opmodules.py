@@ -2,18 +2,21 @@
 from __future__ import annotations
 
 import re
+import time
 
-from maapilot.crew import reading
+from maapilot.crew import oplist, reading
 from maapilot.crew.core import REF_H, Game
 from maapilot.knowledge import gamedata
 
 # 干员页右下角：模组代号、STAGE 和管理按钮共用这块区域（1280x720 参考坐标）。
 MODULE_ROI = (1050, 500, 200, 110)
+MANAGE = (r"^管理", MODULE_ROI)
 ORIGINAL_ROI = (1089, 522, 41, 41)
 ORIGINAL_FRAME_MIN, ORIGINAL_INSIDE_MAX = 210, 100
 
 # 管理页右侧卡片。下方一张可能只露出半截，按钮完整可见才读。
 PAGE_MARK = ("基础数值", (0, 60, 420, 455))
+PAGE_TRIES, PAGE_INTERVAL = 3, 0.5
 CARDS_ROI = (760, 65, 500, REF_H - 65)
 SWIPE_X = 700                     # 卡片左侧，避开操作按钮
 CODE_CX = (855, 945)
@@ -35,11 +38,11 @@ def code(text: str) -> str:
     return re.sub(r"[ .·-]", "", text.upper().translate(_LETTERS))
 
 
-def _entries(name: str) -> list[dict]:
+def _entries(name: str) -> list[dict] | None:
     try:
         return gamedata.modules_of(name)
     except (gamedata.ModuleDataUnavailable, gamedata.UnknownNameError, OSError):
-        return []
+        return None
 
 
 def read_equipped(g: Game, img, name: str) -> dict | None:
@@ -67,7 +70,7 @@ def read_equipped(g: Game, img, name: str) -> dict | None:
     # 干员页没有模组名。代号有歧义（R1N / RIN、A / Δ）时要求游戏表里只有一个对应项。
     if kind == "A" or prefix != label[:-1]:
         possible = ("A", "D") if kind == "A" else (kind,)
-        kinds = {m["typeName2"] for m in _entries(name)
+        kinds = {m["typeName2"] for m in _entries(name) or []
                  if m["typeName1"] == prefix and m["typeName2"] in possible}
         if len(kinds) != 1:
             return None
@@ -141,45 +144,68 @@ def _cards(img, hits, entries: list[dict]) -> dict[str, int]:
     return levels
 
 
+def _management_frame(g: Game):
+    """切页或滑动后可能还在过渡。核对标记和读卡片用同一帧。"""
+    for attempt in range(PAGE_TRIES):
+        if attempt:
+            time.sleep(PAGE_INTERVAL)
+        img = g.screencap()
+        if g.find_word(*PAGE_MARK, img=img):
+            return img
+    return None
+
+
 def _inspect(g: Game, name: str, entries: list[dict], levels: dict[str, int]) -> list:
     missing = {m["typeName2"] for m in entries} - levels.keys()
     if not missing:
         return []
-    button = g.find(r"^管理", MODULE_ROI)
+    button = g.find(*MANAGE)
     if not button or not (1160 <= button.center[0] <= 1235 and 560 <= button.center[1] <= 595):
         return []
     g.tap_hit(button, delay=1.2)
     shots = []
-    # 选中行不一定在首屏。只在核对过的管理页上滑动。
-    for move in (None, (580, 140), (140, 580)):
-        if move:
-            g.swipe(SWIPE_X, move[0], SWIPE_X, move[1], duration_ms=450, delay=1.0)
-        img = g.screencap()
-        if not g.find_word(*PAGE_MARK, img=img):
-            return shots
-        hits = g.ocr(CARDS_ROI, img=img)
-        shots.append(g.save(f"state_modules_{name}"))
-        cards = _cards(img, hits, entries)
-        for kind in missing.intersection(cards):
-            levels[kind] = cards[kind]
-        missing.difference_update(cards)
-        if not missing:
-            break
-    g.back()
+    entered = False
+    try:
+        # 选中行不一定在首屏。只在核对过的管理页上滑动。
+        for move in (None, (580, 140), (140, 580)):
+            if move:
+                g.swipe(SWIPE_X, move[0], SWIPE_X, move[1], duration_ms=450, delay=1.0)
+            img = _management_frame(g)
+            if img is None:
+                if entered and oplist.on_operator_page(g):
+                    entered = False  # 已经回到详情页，不再按返回
+                break
+            entered = True
+            hits = g.ocr(CARDS_ROI, img=img)
+            shots.append(g.save(f"state_modules_{name}"))
+            cards = _cards(img, hits, entries)
+            for kind in missing.intersection(cards):
+                levels[kind] = cards[kind]
+            missing.difference_update(cards)
+            if not missing:
+                break
+    finally:
+        if entered:
+            g.back()
+            try:
+                g.wait(*MANAGE, timeout=oplist.BACK_TIMEOUT, overlays=False)
+            except TimeoutError:
+                pass  # 不盲按第二次。保留已读卡片，state op 随后统一导航回列表清筛选。
     return shots
 
 
 def read_modules(g: Game, name: str, equipped: dict | None) -> tuple[list[dict] | None, list]:
     """返回各类型的读数和截图。装备只证明这一种已解锁，原始证章不证明任何类型未解锁。"""
     entries = _entries(name)
-    types = [m["typeName2"] for m in entries]
+    types = [m["typeName2"] for m in entries or []]
     levels = {}
     if equipped and equipped["type"] != "original" and (not entries or equipped["type"] in types):
         kind = equipped["type"]
         levels[kind] = equipped["level"]
         if kind not in types:
             types.append(kind)
-    shots = _inspect(g, name, entries, levels)
+    shots = _inspect(g, name, entries or [], levels)
     modules = [{"type": t, "level": levels.get(t), "unlocked": levels[t] > 0 if t in levels else None}
                for t in types]
-    return modules or None, shots
+    # 表里明确没有模组返回 []；没有表且详情页也没读出则为未知。
+    return (modules if entries is not None or modules else None), shots

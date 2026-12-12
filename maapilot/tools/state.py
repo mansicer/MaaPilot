@@ -424,25 +424,25 @@ def cmd_op(args):
         pr.stage = "进干员页读练度"
         cur = up.read_operator(g, args.name, readonly=True)
         details = {}
-        unread = ["专精", "模组"]
-        if getattr(args, "full", False) and cur["elite"] == 2:
-            from maapilot.crew import opmodules
-            mastery, module = up.read_details(g, args.name, info["skills"])
-            shot = g.save(f"state_op_{args.name}")
-            pr.stage = "核对已解锁模组"
-            modules, shots = opmodules.read_modules(g, args.name, module)
-            details = {"mastery": mastery, "equipped_module": module, "modules": modules,
-                       "module_shots": [rel(s) for s in shots]}
-            if mastery and None not in mastery:
-                unread.remove("专精")
-            if modules and all(m["level"] is not None for m in modules):
-                unread.remove("模组")
-        else:
-            shot = g.save(f"state_op_{args.name}")
+        full = getattr(args, "full", False)
+        unread = [] if full and cur["elite"] in (0, 1) else ["专精", "模组"]
         try:
+            if full and cur["elite"] == 2:
+                from maapilot.crew import opmodules
+                mastery, module = up.read_details(g, args.name, info["skills"])
+                shot = g.save(f"state_op_{args.name}")
+                pr.stage = "核对已解锁模组"
+                modules, shots = opmodules.read_modules(g, args.name, module)
+                details = {"mastery": mastery, "equipped_module": module, "modules": modules,
+                           "module_shots": [rel(s) for s in shots]}
+                if len(mastery) == info["skills"] and None not in mastery:
+                    unread.remove("专精")
+                if modules is not None and all(m["level"] is not None for m in modules):
+                    unread.remove("模组")
+            else:
+                shot = g.save(f"state_op_{args.name}")
+        finally:
             up.leave_list_unfiltered(g)
-        except Exception:                                # noqa: BLE001 - 清筛选失败不影响读到的数
-            pass
         if cur["elite"] is not None:                     # 现场读到的：森空岛滞后时补上（live_box）
             from maapilot.tools import live_box
             live_box.record(args.name, source="state op", elite=cur["elite"], level=cur["level"],

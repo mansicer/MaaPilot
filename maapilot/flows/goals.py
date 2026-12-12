@@ -584,7 +584,7 @@ def verify(object_text: str | None) -> dict:
             why.append("快照里没有模组")
             continue
         try:
-            lv = calc.current_module_level(name, t, owned)
+            lv = calc.current_module_level(name, t, owned, required=n)
         except Exception:                                # noqa: BLE001 - 没有模组表、名字不对：这一项核对不了
             why.append(f"查不到模组{t}")
             continue

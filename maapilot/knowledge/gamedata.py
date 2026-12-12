@@ -225,6 +225,16 @@ MODULE_LABEL = {"X": "χ", "Y": "γ", "A": "α", "D": "Δ", "B": "β"}
 MODULE_LETTERS = str.maketrans({symbol.upper(): kind for kind, symbol in MODULE_LABEL.items()})
 
 
+@lru_cache(maxsize=1)
+def module_types() -> dict[str, str]:
+    """森空岛的 uniequip id → 模组类型字母。没有表时无法按 id 确认类型。"""
+    try:
+        ue = _uniequip() or {}
+    except (OSError, ValueError):
+        return {}
+    return {k: v["typeName2"] for k, v in (ue.get("equipDict") or {}).items() if v.get("typeName2")}
+
+
 def module_key(module: str) -> str:
     """类型统一为表里的字母，模组全名和 id 原样保留。"""
     key = module.strip().upper().translate(MODULE_LETTERS)

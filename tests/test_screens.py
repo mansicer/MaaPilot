@@ -77,6 +77,8 @@ def test_module_inventory(game, monkeypatch, screen, name, want):
         tap(x, y, delay)
         if len(g.actions) == 1:
             g.show(SCREENS / f"{screen}.png")
+        elif (x, y) == (44, 40):
+            g.show(SCREENS / "op_90_030_original.png")
 
     monkeypatch.setattr(g, "tap", open_cards)
     modules, shots = opmodules.read_modules(g, name, {"type": "original", "level": 0})

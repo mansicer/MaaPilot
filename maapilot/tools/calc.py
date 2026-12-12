@@ -105,17 +105,25 @@ def _add(acc: dict, items: dict, times: int = 1) -> None:
 
 # --- need ------------------------------------------------------------------------------
 
-def current_module_level(name: str, kind: str, owned: dict) -> int | None:
+def _module_reading(name: str, kind: str, owned: dict) -> tuple[int | None, bool]:
     """同一模组在森空岛快照里用 id，在现场读数里用类型。只见到其他类型时仍然未知。"""
     from maapilot.knowledge import gamedata as g
     from maapilot.tools import live_box
     entry = g.find_module(name, kind)
     mod = next((m for m in owned.get("modules") or [] if m.get("id") == entry["uniEquipId"]
                 or m.get("type") == entry["typeName2"]), None)
-    return live_box.module_level(mod, owned.get("elite"))
+    return live_box.module_level(mod, owned.get("elite")), bool(mod and mod.get("lower_bound"))
 
 
-def _current_from_box(name: str, target: dict, current: dict, owned: dict | None) -> dict:
+def current_module_level(name: str, kind: str, owned: dict, *, required: int = 0) -> int | None:
+    """旧的解锁记录能证明达标，不能证明现在还没练够。"""
+    level, lower_bound = _module_reading(name, kind, owned)
+    if lower_bound and level is not None and level < required:
+        return None
+    return level
+
+
+def _current_from_box(name: str, target: dict, current: dict, owned: dict | None, assumed: list[str] | None = None) -> dict:
     """--from 没给的技能等级、专精、模组，从干员快照和现场读数补。"""
     if not owned:
         return current
@@ -131,15 +139,17 @@ def _current_from_box(name: str, target: dict, current: dict, owned: dict | None
             cur["mastery"][k] = int(sk["mastery"])
     mods = owned.get("modules")
     if mods is not None:
-        for t in (target.get("module") or {}):
+        for t, required in (target.get("module") or {}).items():
             if t in cur["module"]:
                 continue
             try:
-                level = current_module_level(name, t, owned)
+                level, lower_bound = _module_reading(name, t, owned)
             except Exception:                            # noqa: BLE001 - 没有模组表、名字不对：留给下面报
                 continue
             if level is not None:
                 cur["module"][t] = level
+                if lower_bound and level < required and assumed is not None:
+                    assumed.append(f"模组{t} 至少 {level} 级：按 {level} 级算，可能已升级")
     return cur
 
 
@@ -150,7 +160,7 @@ def operator_need(name: str, target: dict, current: dict, box: dict) -> tuple[di
     c = g.character(name)
     assumed: list[str] = []
     owned = box.get(name)
-    current = _current_from_box(name, target, current, owned)
+    current = _current_from_box(name, target, current, owned, assumed)
     cur_e = current.get("elite")
     cur_l = current.get("level")
     if cur_e is None:

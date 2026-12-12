@@ -390,6 +390,7 @@ maa 报成功（退出码 0）而输出里认不出程序要读的行时（`maa 
 
 - `required` 是作业的 `requirements`（`skill_level` 1–7 是技能等级、8–10 是专精 1–3；`module` 1 χ/X、2 γ/Y、3 α/A、4 Δ/D、5 β/B；`potentiality` 从 1 数）。
 - 指定模组就核对该类型是否已解锁；有 `module_level`（1–3）再核对最低等级。明确未解锁或等级不足列入 `gaps`，只读到其他类型或无法确认列入 `unknown`。
+  `lower_bound: true` 表示至少达到该等级；要求更高时只列为未知，按需用 `state op <干员> --full` 补读。
   当前装备不影响判断；自有干员由 MAA 编队时选择模组。作业说明里另写的等级由 agent 对照，不从说明文字自动提取。
 - `gaps`：精英化与等级、技能、技能等级、专精、模组、潜能没到的项（中文）；没有这个干员是 `["没有这个干员"]`。技能按游戏数据的解锁条件对精英化（"技能3要精2才解锁，现在精1""没有技能3（这名干员只有 2 个技能）"；精英化要求已经不够时不重复说），作业没写练度要求也照样核对；没有游戏数据时看森空岛列出来的技能。
 - 召唤物、装置（沙地兽、安全起重机……；游戏数据里不是干员的名字，和干员重名的算干员）标 `"summon": true`，`have` 是 `null`，不算缺人、不核对；只有召唤物的可选位 `have` 也是 `null`。森空岛把没解锁的模组也列出来：有 `locked` 照它，没有就按"没精2 → 没有、等级 ≥2 或装着 → 有、其余不知道"推。
@@ -516,7 +517,8 @@ OperBox 读不到技能等级、专精、模组：接了森空岛就用 `state s
 精二加 `--full` 时，`mastery` 按技能顺序列出专精（0–3，读不到为 null）。`modules` 按类型列出本次读数，例如
 `[{"type":"X","unlocked":true,"level":3},{"type":"Y","unlocked":false,"level":0}]`。0 表示明确未解锁；读不到为 null，缺项不等于没解锁。
 `equipped_module` 只说明当前装备（原始证章为 `{"type":"original","level":0}`），不缓存装备选择。读到的专精和模组等级记入现场练度，供作业核对、算材料和检查目标进度复用。
-`unread` 列出没读全的项；`shot` 是干员页，`module_shots` 是查看过的模组管理页截图。补读后可直接再查 `copilot show`，无需刷新干员清单。
+`unread` 列出没读全的项。加 `--full` 时精二以前不列专精、模组；精二干员的数据表明确没有模组时返回 `modules: []`，不算漏读。缺表且未读到时仍是 null。
+`shot` 是干员页，`module_shots` 是查看过的模组管理页截图。补读后可直接再查 `copilot show`，无需刷新干员清单。
 `state op` 做不成退出码 1（`shortcut_failed`，带 `stage`、`shot`）。
 识别失败退出码 1（`depot_failed` / `box_failed` / `sanity_failed`，后者 `data.shot` 是截图）。
 程序里 `maapilot.tools.state.read_depot()` / `read_box()` 是不拿锁的版本。
@@ -643,7 +645,8 @@ MAA 一般在活动开始后一两天的资源热更新里加上这期），能�
 `op progress` 成功的项（专精只有 `AlreadySatisfied` 是现场读到的当前等级；开练的只说明至少到了前一级）、`op upgrade` 做完核对读到的、`state op`。
 作业预检、`goals remove` 的核对、`calc need`、目标占用的材料和目标排序按项取快照和现场练度里高的（精英化与等级连起来比，模组按干员和类型分别记）。
 用到了现场读数的干员带 `live: {at, source, parts}`。快照追上来的条目下次记录时清掉；新快照缺字段不是冲突，MAA 清单没有专精、模组时仍可跨会话复用。
-每项从上次确认该读数时单独计时。超过一天后，更晚的快照明确比它低的那一项不再采用，
+每项从上次确认该读数时单独计时。现场读到的模组未解锁只用 24 小时，之后没有其他依据就算未知；1、2 级满 24 小时后只作为下界，三级仍可复用。
+需要更高等级时，作业和目标核对保留未知，`calc need` 按下界估算并在 `assumed` 里说明。超过一天后，更晚的快照明确比它低的那一项不再采用，
 `doctor --brief` 的 `live_suspects` 列出来（可能读错了）。`state show box` 和 `box.json` 本身仍是快照原样。
 
 ```json
@@ -1312,7 +1315,7 @@ goals-done.md 同样格式，每段多一行 `- 结束：2026-10-05 完成，遥
 
 `depot.json`：`{"at": iso, "items": {"<id>": count}}`；`box.json`：`{"at": iso, "operators": {"<名>": {"id", "rarity", "elite", "level", "potential"}}}`；
 `sanity.json`：`{"at": iso, "current": n, "max": n}`；
-`live.json`：`{"operators": {"<名>": {"elite", "level", "skill_level", "mastery": {"<技能>": 专几}, "modules": {"<类型>": 等级}, "at", "source", "readings": {"<项>": {"at", "source"}}}}}`（练度是下界，旧记录没有 `readings` 时用干员的时间和来源）。
+`live.json`：`{"operators": {"<名>": {"elite", "level", "skill_level", "mastery": {"<技能>": 专几}, "modules": {"<类型>": 等级}, "at", "source", "readings": {"<项>": {"at", "source"}}}}}`（模组 0 表示当时未解锁，旧记录没有 `readings` 时用干员的时间和来源）。
 `overlays.jsonl`：导航时关掉的活动签到页 / 月签到，一行一个 `{"at", "name", "run_id"}`（`run_id` 是 `daily run` 的运行编号，别的命令为 `null`；见「input」）。
 
 ### log/

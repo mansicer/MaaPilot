@@ -24,6 +24,7 @@ import urllib.request
 from maapilot import paths
 from maapilot.cliutil import BAD_REQUEST, FAILED, CliError
 from maapilot.knowledge.gamedata import MODULE_LABEL
+from maapilot.knowledge.gamedata import module_types as _module_types
 from maapilot.tools import common, live_box
 
 API = "https://prts.maa.plus"
@@ -105,16 +106,6 @@ def load_box() -> dict | None:
     return {name: merged[name] for name in ops}
 
 
-def _module_types() -> dict:
-    """uniequip id → 类型字母（X/Y/A/D）；没有 uniequip_table → {}。"""
-    try:
-        from maapilot.knowledge import gamedata
-        ue = gamedata._uniequip() or {}
-    except Exception:                                    # noqa: BLE001 - 没有数据表时模组算不知道
-        return {}
-    return {k: v.get("typeName2") for k, v in (ue.get("equipDict") or {}).items() if v.get("typeName2")}
-
-
 def _roster() -> dict | None:
     """游戏数据里的名字：{"ops": 干员名 → 各技能解锁要精几, "others": 召唤物 / 装置名}；没有游戏数据 → None。
     召唤物、装置和干员重名的（阿米娅、红隼……）算干员。"""
@@ -152,7 +143,7 @@ def _check_module(req: dict, cur: dict) -> tuple[str | None, str | None]:
     if need > 1:
         levels = [m["level"] for m in owned if m.get("level") in (1, 2, 3)]
         if max(levels, default=0) < need:
-            if len(levels) != len(owned):
+            if len(levels) != len(owned) or any(m.get("lower_bound") for m in owned):
                 return None, f"{label}等级"
             return f"要{label} {need}级，现在 {max(levels)}级", None
     return None, None
@@ -171,7 +162,8 @@ def current(op: dict | None, skill: int | None, mtypes: dict) -> dict | None:
     modules = None
     if isinstance(mods, list):
         modules = [{"type": MODULE_LABEL.get(kind, kind), "level": m.get("level"),
-                    "unlocked": live_box.module_unlocked(m, op.get("elite"))}
+                    "unlocked": live_box.module_unlocked(m, op.get("elite")),
+                    **({"lower_bound": True} if m.get("lower_bound") else {})}
                    for m in mods if (kind := m.get("type") or mtypes.get(m.get("id")))]
     return {"elite": op.get("elite"), "level": op.get("level"), "potential": op.get("potential"),
             "skill_level": op.get("skill_level"), "mastery": mastery, "modules": modules}

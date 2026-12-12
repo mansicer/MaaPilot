@@ -1,6 +1,7 @@
 """op upgrade / mastery、craft：快捷脚本换成假的，Game 换成假的，不碰模拟器。"""
 import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -80,15 +81,15 @@ def test_state_op_reads_max_and_cap_from_same_frame(monkeypatch):
         upgrade.read_panel(g, [50, 80, 90])
 
 
-@pytest.mark.parametrize("digits", ["", "70", "160", "60"])
-def test_upgrade_requires_matching_cap(monkeypatch, digits):
+@pytest.mark.parametrize("digits,score", [("", 1), ("70", 1), ("160", 1), ("60", .89), ("60", .9)])
+def test_upgrade_requires_matching_cap(monkeypatch, digits, score):
     g = FakeGame()
     g.screencap = lambda: object()
     g.ocr = lambda roi, img=None: (
         [core.OcrHit("50", (879, 107, 100, 66), 1), core.OcrHit("160", (967, 169, 51, 29), .9)]
-        if roi == upgrade.PANEL_ROI else [core.OcrHit(digits, (982, 166, 35, 33), 1)])
+        if roi == upgrade.PANEL_ROI else [core.OcrHit(digits, (982, 166, 35, 33), score)])
     monkeypatch.setattr(upgrade, "PANEL_TRIES", 1)
-    if digits == "60":
+    if digits == "60" and score >= .9:
         assert upgrade.read_panel(g, [45, 60, 70]) == (50, 60)
     else:
         with pytest.raises(upgrade.UpgradeError):
@@ -117,7 +118,7 @@ def test_only_state_op_accepts_inferred_cap(capsys, monkeypatch):
     assert op._verify_upgrade(FakeGame(), "遥", 2, 90, 7, Exception()) is None
 
 
-@pytest.mark.parametrize("elite, flags", [(2, ()), (1, ("--full",))])
+@pytest.mark.parametrize("elite, flags", [(2, ()), (1, ()), (1, ("--full",)), (0, ("--full",))])
 def test_state_op_skips_extra_recognition(capsys, monkeypatch, elite, flags):
     from maapilot.flows import _common
     from maapilot.tools import live_box
@@ -126,9 +127,30 @@ def test_state_op_skips_extra_recognition(capsys, monkeypatch, elite, flags):
     monkeypatch.setattr(upgrade, "read_details", lambda *a: pytest.fail("不应读取额外练度"))
     monkeypatch.setattr(upgrade, "leave_list_unfiltered", lambda g: None)
     code, out = run(capsys, "state", "op", "遥", *flags)
-    assert code == 0 and out["data"]["unread"] == ["专精", "模组"]
+    assert code == 0 and out["data"]["unread"] == ([] if flags else ["专精", "模组"])
     assert "mastery" not in out["data"] and "equipped_module" not in out["data"]
     assert "mastery" not in live_box.load()["遥"]
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_state_op_full_no_modules_vs_missing_table(capsys, monkeypatch, available):
+    from maapilot.flows import _common
+    from maapilot.knowledge import gamedata
+
+    def entries(name):
+        if not available:
+            raise gamedata.ModuleDataUnavailable()
+        return []
+
+    monkeypatch.setattr(gamedata, "modules_of", entries)
+    monkeypatch.setattr(_common, "check_operator", lambda name: {"skills": 2})
+    monkeypatch.setattr(upgrade, "read_operator", lambda *a, **kw: {"elite": 2, "level": 70, "skill": 7})
+    monkeypatch.setattr(upgrade, "read_details", lambda *a: ([0, 2], None))
+    monkeypatch.setattr(upgrade, "leave_list_unfiltered", lambda g: None)
+    code, out = run(capsys, "state", "op", "遥", "--full")
+    assert code == 0
+    assert out["data"]["modules"] == ([] if available else None)
+    assert out["data"]["unread"] == ([] if available else ["模组"])
 
 
 def test_state_op_full_caches_inventory_not_selection(capsys, monkeypatch):
@@ -169,6 +191,61 @@ def test_readonly_rank_is_one_digit_after_label(text, want):
     if text == "RANK Z":  # Z 可能是 2 或 7，专精按钮可独立确认 7 级
         g.find = lambda *a: True
         assert upgrade.read_rank(g, readonly=True) == 7
+
+
+def test_upgrade_panel_and_strict_rank():
+    g = Mock()
+    hits = [core.OcrHit("8O", (879, 107, 100, 66), 1), core.OcrHit("/9O", (967, 169, 51, 29), 1)]
+    assert upgrade._parse_panel(hits, [50, 80, 90]) == (80, 90)
+    g.find.return_value = None
+    for text, rank in (("RANK 4", 4), ("RANK 4 升级", None), ("RANK 10", None), ("RANK 8", None)):
+        g.ocr.return_value = [core.OcrHit(text, (1164, 360, 63, 21), 1)]
+        assert upgrade.read_rank(g) == rank
+
+
+@pytest.mark.parametrize("marks, on_detail, want, backs", [
+    ([False, True, True], False, {"X": 2, "Y": 1}, 1),  # 管理页加载慢
+    ([True, False, True], False, {"X": 2, "Y": 1}, 1),  # 滑动后暂时没读到标记
+    ([True, False, False, False], False, {"X": 2}, 1),  # 保留第一屏的读数
+    ([True, False, False, False], True, {"X": 2}, 0),  # 已回到详情页
+    ([False, False, False], False, {}, 0),  # 从没确认过进入，不能盲按返回
+])
+def test_module_page_retry_and_cleanup(monkeypatch, marks, on_detail, want, backs):
+    from maapilot.crew import opmodules
+    g = Mock()
+    g.find.side_effect = [SimpleNamespace(center=(1195, 578)), object() if on_detail else None]
+    g.find_word.side_effect = marks
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    monkeypatch.setattr(opmodules, "_cards", Mock(side_effect=[{"X": 2}, {"Y": 1}]))
+    levels = {}
+    shots = opmodules._inspect(g, "泥岩", [{"typeName2": "X"}, {"typeName2": "Y"}], levels)
+    assert len(shots) == marks.count(True) and levels == want
+    assert g.back.call_count == backs and g.swipe.call_count == int(bool(want))
+    assert g.wait.call_count == backs
+
+
+def test_module_page_return_timeout_does_not_discard_cards(monkeypatch):
+    from maapilot.crew import opmodules
+    g = Mock()
+    g.find.return_value = SimpleNamespace(center=(1195, 578))
+    g.wait.side_effect = TimeoutError()
+    monkeypatch.setattr(opmodules, "_cards", lambda *a: {"X": 3})
+    levels = {}
+    shots = opmodules._inspect(g, "泥岩", [{"typeName2": "X"}], levels)
+    assert levels == {"X": 3} and len(shots) == 1
+    g.back.assert_called_once()
+    g.swipe.assert_not_called()
+
+
+def test_module_page_returns_after_ocr_exception():
+    from maapilot.crew import opmodules
+    g = Mock()
+    g.find.return_value = SimpleNamespace(center=(1195, 578))
+    g.ocr.side_effect = RuntimeError("OCR failed")
+    with pytest.raises(RuntimeError, match="OCR failed"):
+        opmodules._inspect(g, "泥岩", [{"typeName2": "X"}], {})
+    g.back.assert_called_once()
+    g.swipe.assert_not_called()
 
 
 @pytest.mark.parametrize("symbol,kind", [("χ", "X"), ("γ", "Y"), ("α", "A"), ("δ", "D"), ("β", "B")])

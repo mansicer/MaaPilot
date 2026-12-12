@@ -5,7 +5,7 @@
 精英化与等级连起来比（精二 1 级 > 精一 80 级），技能等级、各技能专精、各类型模组各自取高。
 
 只记可靠的读数：MAA 干员培养的 AlreadySatisfied / Completed、`op upgrade` 做完核对过的、`state op`。
-每项是"至少到了这里"（下界）。快照追上来的条目在下次记录时清掉；记下一天后、更晚的快照还比它低的，
+模组未解锁只认一天，已解锁的等级过后仍是下界。快照追上来的条目在下次记录时清掉；记下一天后、更晚的快照还比它低的，
 当成可能读错了：不再采用，`suspects()` 列出来（doctor --brief 告诉 agent）。
 """
 from __future__ import annotations
@@ -17,6 +17,7 @@ from maapilot.knowledge import gamedata
 from maapilot.tools import common
 
 SUSPECT_AFTER = timedelta(hours=24)
+MODULE_FRESH_FOR = timedelta(hours=24)
 
 
 def _path():
@@ -57,10 +58,7 @@ def module_level(m: dict | None, elite: int | None) -> int | None:
 def _module(owned: dict, kind: str) -> dict | None:
     """现场读数按类型，森空岛快照按 uniequip id。"""
     for m in owned.get("modules") or []:
-        t = m.get("type")
-        if not t and m.get("id"):
-            table = gamedata._uniequip() or {}
-            t = table.get("equipDict", {}).get(m["id"], {}).get("typeName2")
+        t = m.get("type") or gamedata.module_types().get(m.get("id"))
         if t == kind:
             return m
     return None
@@ -170,6 +168,7 @@ def record(name: str, *, source: str, elite: int | None = None, level: int | Non
 def overlay(box: dict, box_at: str | None) -> dict:
     """快照 operators + 现场读数（按项取高）。用到了现场读数的干员带 `live: {at, source, parts}`。"""
     out = dict(box)
+    now = common.now()
     for name, live in load().items():
         parts, _ = _parts(box.get(name), live, box_at)
         if not parts:
@@ -191,13 +190,23 @@ def overlay(box: dict, box_at: str | None) -> dict:
         if skills:
             o["skills"] = sorted(skills, key=lambda s: s.get("index") or 0)
         for kind, level in (live.get("modules") or {}).items():
-            if f"module{kind}" not in parts:
+            part = f"module{kind}"
+            if part not in parts:
+                continue
+            # MAA 清单没有模组，即使一直没刷新清单，旧记录也不能证明「还没解锁 / 升级」。
+            at = common.parse_iso(_reading(live, part).get("at"))
+            stale = at is None or now - at >= MODULE_FRESH_FOR
+            if stale and level == 0:
+                parts.remove(part)
                 continue
             old = _module(o, kind)
             mod = {**(old or {}), "type": kind, "level": level, "locked": level == 0}
+            if stale and level < 3:
+                mod["lower_bound"] = True
             o["modules"] = [m for m in o.get("modules") or [] if m is not old] + [mod]
-        o["live"] = _summary(live, parts)
-        out[name] = o
+        if parts:
+            o["live"] = _summary(live, parts)
+            out[name] = o
     return out
 
 
