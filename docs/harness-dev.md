@@ -117,6 +117,9 @@
 - 12-12（DSH 0.2.3-alpha.4，Windows，MuMu）：「游戏画面」插件（`plugins/dsh`）在桌面版和网页版都装上、打开标签自动启动 `maapilot monitor`；
   视频约 28–30 帧/秒，切走标签后不再发请求，DSH 退出时后端跟着停。插件的界面代码（`lib/client.js`）、profile 的 `cordis.patch.yml` 改了会热更新；
   服务端代码（`lib/index.js`）和装、卸插件要重启 DSH。
+- 12-12（同上）：`maapilot plugin install / remove / status dsh` 在隔离的 DSH_HOME 里装、卸、再装，各重启一次 DSH 核对：装上后打开标签自动起后端、画面和面板正常；
+  卸掉后插件不加载、后端不起，之前开着的标签显示「这类内容还没有可用的查看方式」（DSH 记着标签，关掉即可）。
+  `cordis.patch.yml` 里有 DSH 自己的 `!!js` 标签，普通 YAML 读法读不了；`dsh --profile desktop --dump-config` 报 `managed exclusively by the Electron application`，桌面版的配置命令行核对不了。
 - 待实测（桌面版）：
   - 桌面版的真实对话里 `/maapilot-setup` 能不能直接用；
   - PowerShell 里 `.venv\Scripts\maapilot.exe` 能直接跑、中文输出不乱码；

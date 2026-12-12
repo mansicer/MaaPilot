@@ -20,8 +20,9 @@ inside DSH's right sidebar.
 - **Browser half (`lib/client.js`)**: the "游戏画面" tab draws the whole panel itself with React (no iframe) from the
   endpoints above. Its buttons put a sentence into the Session's composer (draft only, never sent).
   Panels under the screen come from `/api/state` (every 2 s) and `/api/panels` (every 15 s), only while the page is
-  visible and the tab is tall enough. Each panel folds (click its title; folded shows one summary line) and has a ⋯ menu
-  (上移 / 下移 / 移除); "＋ 添加面板" adds a built-in or custom panel back. Which panels, their order and folding are
+  visible and the tab is tall enough. Each panel folds (click its title; folded shows one summary line), reorders by
+  dragging its grip (pointer events, so mouse and touch; the others slide aside while dragging, the box auto-scrolls near
+  its edges), and has a ⋯ menu (上移 / 下移 / 移除); "＋ 添加面板" adds a built-in or custom panel back. Which panels, their order and folding are
   per device, in `localStorage["dsh-maapilot.layout.v1"]` = `{order: [ids], collapsed: {id: true}, removed: ["custom:<id>"]}`
   (ids: `daily`, `goals`, `commands`, `sanity`, `events`, `stronghold`, `custom:<id>`; default
   `["daily","goals","commands"]`; a custom panel neither stored nor removed on this device is appended). Nothing is
@@ -61,6 +62,8 @@ inside DSH's right sidebar.
   key frame only at the start) the encoder restarts once. Defaults: 30 fps, 2 Mbit/s, long side 1280.
   If anything fails (no download, server won't start, no WebCodecs, stream broken) the panel falls back to screenshots
   and retries the stream after 10 s.
+- The emulator comes from `private/config.yaml`; when its address changes (another emulator, setup redone) the backend
+  notices within ~3 s and reconnects the screenshots and the video, no restart.
 - Screenshots prefer the emulator's own capture when MaaFramework finds one (MuMu: ~15 ms instead of ~310 ms over adb).
 - Measured on MuMu: 10 fps costs the emulator about 0.1 core, 30 fps about 0.45 core.
 - `--host` other than loopback generates a token; requests without it get 403. Only loopback `Host` headers are served
