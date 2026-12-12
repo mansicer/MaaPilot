@@ -72,6 +72,11 @@ class Screen:
     def stop(self) -> None:
         self._stop.set()
 
+    def reconnect(self) -> None:
+        """模拟器换了：丢掉旧连接，下一帧马上按新的设置连。"""
+        self._game = None
+        self._next_try = 0.0
+
     def snapshot(self) -> tuple[bytes | None, dict]:
         with self._lock:
             return self.frame, {"source": self.source, "at": self.at, "detail": self.detail}
@@ -118,8 +123,7 @@ class Screen:
                     self.detail = "还没设置模拟器"
                     return None
                 from maapilot.crew.core import Game
-                from maapilot.tools import common
-                common.ensure_device()                  # 按 config.yaml 设好连接（不经 cliutil.device()，没人替我们设）
+                follow_config()                         # 按 config.yaml 设好连接（不经 cliutil.device()，没人替我们设）
                 self._game = Game(debug=False, ocr=False, readonly=True)
             except Exception as e:                      # noqa: BLE001 - 没装、没开模拟器
                 self.detail = f"连不上模拟器：{e}"
@@ -408,12 +412,38 @@ def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda:
     return Handler
 
 
+def follow_config() -> bool:
+    """按 config.yaml 的 emulator 设好连接；和现在用的不一样（用户换了模拟器）→ 换过去，返回 True。没填地址 → CliError。"""
+    from maapilot import config
+    from maapilot.crew import device
+    conn = config.connection()
+    try:
+        same = device.current() == conn
+    except device.NotConfigured:
+        same = False
+    if not same:
+        device.configure(conn)
+    return not same
+
+
 def _connection():
     """视频流用的模拟器连接（config.yaml 的 emulator）。"""
     from maapilot.crew import device
-    from maapilot.tools import common
-    common.ensure_device()
+    follow_config()
     return device.current()
+
+
+def watch_emulator(screen, streamer, stop: threading.Event, every: float = 3.0) -> None:
+    """设置里的模拟器换了（换模拟器、重新 setup）→ 截图和视频流都改连新的，不用重启。"""
+    while not stop.wait(every):
+        try:
+            changed = follow_config()
+        except Exception:                               # noqa: BLE001 - 没填地址、配置读不了：等它好
+            continue
+        if changed:
+            screen.reconnect()
+            if streamer is not None:
+                streamer.restart()
 
 
 def cmd_monitor(args) -> dict:
@@ -444,6 +474,13 @@ def cmd_monitor(args) -> dict:
     started = time.monotonic()
     idle = getattr(args, "idle_exit", 0) or 0
     stop_idle = threading.Event()
+    if demo is None:
+        try:
+            follow_config()                             # 记下现在连的是哪台，之后换了才认得出
+        except Exception:                               # noqa: BLE001 - 还没设置模拟器：截图那边会说
+            pass
+        threading.Thread(target=watch_emulator, args=(screen, streamer, stop_idle),
+                         name="monitor-emulator", daemon=True).start()
     if idle > 0:
         def watch() -> None:                            # 闲够了 → 和 Ctrl+C 一样收拾、正常返回
             while not stop_idle.wait(min(IDLE_CHECK, idle / 4)):

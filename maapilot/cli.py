@@ -39,6 +39,7 @@ GROUPS = [
     "maapilot.tools.feedback",
     "maapilot.tools.monitor",
     "maapilot.tools.panels",
+    "maapilot.tools.plugin_cmd",
     "maapilot.tools.dev_cmd",            # 开发用（dev rules），不给用户的 agent
     "maapilot.flows.goals",
     "maapilot.flows.daily",

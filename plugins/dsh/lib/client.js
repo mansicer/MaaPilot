@@ -260,6 +260,10 @@ function cleanPanels(d){
   }));
   return{builtin:d.builtin,custom};
 }
+/** 今天 / 明天 / 昨天 / 12 月 14 日 (the backend's custom rows say days the same way). */
+const dayWord=(iso,now)=>{const a=new Date(iso),b=new Date(now);if(isNaN(a))return``;
+  const n=Math.round((new Date(a.getFullYear(),a.getMonth(),a.getDate())-new Date(b.getFullYear(),b.getMonth(),b.getDate()))/864e5);
+  return n===0?`今天`:n===1?`明天`:n===-1?`昨天`:dayOf(iso)};
 const isToday=iso=>dayOf(iso)!==``&&dayOf(iso)===dayOf(Date.now());
 /** "14:32" today, else "12 月 11 日 14:32". */
 const whenShort=iso=>isToday(iso)?hm(iso):[dayOf(iso),hm(iso)].filter(Boolean).join(` `);
@@ -329,7 +333,7 @@ function sanityBody(s,now){
   if(!s)return noData();
   const rows=[h(`div`,{key:`s`},`理智 ${sanityNow(s,now)}`)];
   if(sanityEst(s,now)>=s.max||s.full_at&&past(s.full_at,now))rows.push(h(`div`,{key:`f`,className:cx(`muted`)},`已回满`));
-  else if(s.full_at)rows.push(h(`div`,{key:`f`,className:cx(`muted`)},`预计 ${dayOf(s.full_at)} ${hm(s.full_at)} 回满`));
+  else if(s.full_at)rows.push(h(`div`,{key:`f`,className:cx(`muted`)},`预计${dayWord(s.full_at,now)} ${hm(s.full_at)} 回满`));
   const a=s.annihilation;
   rows.push(h(`div`,{key:`a`},`剿灭：`,a?annText(a):h(`span`,{className:cx(`muted`)},NO_DATA)));
   if(s.at)rows.push(h(`div`,{key:`t`,className:cx(`muted`)},`记录于 ${whenShort(s.at)}`));

@@ -308,6 +308,12 @@ class Streamer:
                 self._thread.start()
         return v
 
+    def restart(self) -> None:
+        """模拟器换了：正在编码的这一路关掉、按新的连接重开（观看者不断）。"""
+        with self._lock:
+            if self._thread is not None:
+                self._restart = True
+
     def release(self, v: Viewer) -> None:
         with self._lock:
             self._viewers.discard(v)

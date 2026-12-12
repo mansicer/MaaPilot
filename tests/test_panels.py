@@ -183,7 +183,7 @@ def test_a_broken_source_does_not_break_the_others(monkeypatch, now, names):
     out = panels.api()
     assert out["builtin"]["sanity"]["current"] == 10
     assert out["builtin"]["events"] is None and out["builtin"]["stronghold"] is None
-    assert out["custom"][0]["rows"] == [{"label": "理智", "value": "约 10/130，今天 22:00 回满"},
+    assert out["custom"][0]["rows"] == [{"label": "理智", "value": "约 10 / 130，预计今天 22:00 回满"},
                                         {"label": "卷", "value": None}, {"label": "仓库", "value": None}]
     (paths.PRIVATE / "panels.json").write_text("{坏", encoding="utf-8")
     assert panels.api()["custom"] == [] and panels.api()["builtin"]["sanity"] is not None
@@ -194,9 +194,9 @@ def test_a_broken_source_does_not_break_the_others(monkeypatch, now, names):
 def test_sources_sanity_and_annihilation(now):
     assert panels.resolve("sanity", None) is None
     _state("sanity.json", {"at": _iso(NOW - timedelta(hours=1)), "current": 50, "max": 130})
-    assert panels.resolve("sanity", None) == "约 60/130，今天 17:00 回满"
+    assert panels.resolve("sanity", None) == "约 60 / 130，预计今天 17:00 回满"
     _state("sanity.json", {"at": _iso(NOW - timedelta(hours=20)), "current": 50, "max": 130})
-    assert panels.resolve("sanity", None) == "130/130，已回满"
+    assert panels.resolve("sanity", None) == "130 / 130，已回满"
     assert panels.resolve("annihilation", None) is None
     wk = week_start().date().isoformat()
     _state("annihilation.json", {"week": wk, "runs": 0, "orundum": 0, "capped": False})
@@ -355,5 +355,5 @@ def test_http_api_panels(now):
         httpd.server_close()
     assert set(body) == {"builtin", "custom"} and set(body["builtin"]) == {"sanity", "events", "stronghold"}
     assert body["builtin"]["sanity"]["current"] == 10 and body["builtin"]["events"] is None
-    assert body["custom"] == [{"id": "p1", "title": "资源", "rows": [{"label": "理智", "value": "约 10/130，今天 22:00 回满"}],
+    assert body["custom"] == [{"id": "p1", "title": "资源", "rows": [{"label": "理智", "value": "约 10 / 130，预计今天 22:00 回满"}],
                                "ask": "理智怎么安排？"}]

@@ -76,9 +76,14 @@ launch:                                # optional; without it the plugin never s
   env: {}                              # optional, merged over DSH's environment
 ```
 
-## Installing by hand into a DSH profile
+## Installing
 
-Either `dsh plugin add <path to this folder>` (needs pnpm), or by hand in the profile folder:
+From the MaaPilot folder: `maapilot plugin install dsh` (every DSH profile with a UI; `--profile <name>` for one),
+then restart DSH. `maapilot plugin status dsh` checks it, `maapilot plugin remove dsh` undoes it. Details: `docs/cli.md`「plugin」.
+
+### By hand (fallback)
+
+What the command does, if you need to do it yourself: either `dsh plugin add <path to this folder>` (needs pnpm), or in the profile folder:
 
 1. `package.json`: add `"dsh-maapilot": "link:<path to this folder>"` to `dependencies`, and `"dsh-maapilot"`
    to `dsh.profile.bundles`.

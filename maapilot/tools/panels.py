@@ -49,7 +49,7 @@ def _when(t: datetime, now: datetime | None = None) -> str:
     now = now or _now()
     t = t.astimezone(now.tzinfo)
     days = (t.date() - now.date()).days
-    day = {0: "今天", 1: "明天", -1: "昨天"}.get(days, f"{t.month}月{t.day}日")
+    day = {0: "今天", 1: "明天", -1: "昨天"}.get(days, f"{t.month} 月 {t.day} 日")
     return f"{day} {t:%H:%M}"
 
 
@@ -194,9 +194,9 @@ def src_sanity(_arg=None) -> str | None:
     if cur < s["max"]:
         cur = min(s["max"], cur + int((now - s["at"]).total_seconds() // (SANITY_MINUTES * 60)))
     if cur >= s["max"]:
-        return f"{cur}/{s['max']}，已回满"
+        return f"{cur} / {s['max']}，已回满"
     full = _full_at(s)
-    return f"约 {cur}/{s['max']}，{_when(full, now)} 回满" if full else f"约 {cur}/{s['max']}"
+    return f"约 {cur} / {s['max']}，预计{_when(full, now)} 回满" if full else f"约 {cur} / {s['max']}"
 
 
 def src_annihilation(_arg=None) -> str | None:

@@ -258,3 +258,45 @@ def test_host_name_parsing():
     assert monitor._host_name("[::1]:8790") == "[::1]"
     assert monitor._host_name("LOCALHOST") == "localhost"
     assert monitor._host_name(None) == ""
+
+
+def test_follow_config_switches_when_the_emulator_changes(monkeypatch):
+    from maapilot import config
+    from maapilot.crew import device
+    addr = ["127.0.0.1:16384"]
+    monkeypatch.setattr(config, "connection", lambda: device.Connection(address=addr[0]))
+    monkeypatch.setattr(device, "_current", None)
+    assert monitor.follow_config() is True
+    assert monitor.follow_config() is False
+    addr[0] = "127.0.0.1:5555"
+    assert monitor.follow_config() is True
+    assert device.current().address == "127.0.0.1:5555"
+
+
+def test_watch_emulator_reconnects_screen_and_stream(monkeypatch):
+    import threading
+    seen = []
+    flips = iter([True, False])
+    stop = threading.Event()
+
+    def follow():
+        try:
+            return next(flips)
+        except StopIteration:
+            stop.set()
+            return False
+    monkeypatch.setattr(monitor, "follow_config", follow)
+    screen = type("S", (), {"reconnect": lambda self: seen.append("screen")})()
+    streamer = type("T", (), {"restart": lambda self: seen.append("stream")})()
+    monitor.watch_emulator(screen, streamer, stop, every=0.001)
+    assert seen == ["screen", "stream"]
+
+
+def test_stream_restart_only_when_running():
+    from maapilot.tools.monitor_stream import Streamer
+    s = Streamer(lambda: None)
+    s.restart()
+    assert s._restart is False
+    s._thread = object()
+    s.restart()
+    assert s._restart is True

@@ -80,6 +80,7 @@
 | `report show / latest / list / write` | 否 | 放行 |
 | `monitor [--host H] [--port P] [--fps N] [--idle-exit S] [--demo <文件夹>]` | 只读看板的数据后端（视频流 / 截图 / 状态），**不拿锁**；DSH 插件在侧栏「游戏画面」里按需启动它（agent 一般不用跑） | 放行 |
 | `panel add / list / remove` | 否（只写 `private/panels.json`：「游戏画面」下面用户要的面板） | 放行 |
+| `plugin install / remove / status dsh [--profile <名字>]` | 否（改 DSH 的配置文件夹，装 / 卸侧栏的「游戏画面」；要重启 DSH） | 放行 |
 
 权限规则是 `maapilot` 整个放行、只列例外，表里没列的新命令也放行。
 "放行"的命令不弹确认；"询问"的（`guard allow`，还有开发用的 `dev`）每次都弹宿主的确认（Claude Code 的 `ask`、Codex 的 `prompt`）。
@@ -1202,6 +1203,7 @@ Codex 看 `$CODEX_HOME/config.toml` 的 `[projects."<路径>"] trust_level`（�
 - `GET /api/screen.jpg`：最新一帧截图；`GET /api/stream`：实时视频流（H.264），开不了时 503，面板退回截图。
 - `--fps N`：视频每秒几帧（默认 30；`0` 只截图）。`--idle-exit S`：这么多秒没人访问就自己停（默认 0，不停）。
   `--host`：默认只监听本机。`--demo <文件夹>`：不连模拟器，循环播放文件夹里的截图。
+- `config.yaml` 里的模拟器地址改了（换模拟器、重新 setup），几秒内画面和视频改连新的，不用重启。
 - 第一次用视频时会联网下载一个小组件到 `.tools/scrcpy/`。同一个端口只能开一个：第二个返回 `port_busy`（退出码 2）。退出后 `data`：`{url, stopped, ran_s}`。
 
 ## panel —— 「游戏画面」下面的面板（不碰模拟器）
@@ -1232,6 +1234,18 @@ DSH 侧栏「游戏画面」下面的面板，除了内置的（日常、进行�
 `bad_title`、`title_too_long`、`label_too_long`、`ask_too_long`、`bad_id`、`no_rows`、`too_many_rows`、`too_many_panels`、`unknown_panel`；`hint` 列出能用的数据）；
 1 `panels_unreadable`（`private/panels.json` 坏了，删掉重新加）。
 
+
+## plugin —— 把「游戏画面」装进 DSH（不碰模拟器）
+
+改 DSH 配置文件夹（`$DSH_HOME/profiles/<名字>/`，默认 `~/.dsh`）里的三处：`package.json` 链接插件 `plugins/dsh`，`node_modules/dsh-maapilot` 指向它，
+`cordis.patch.yml` 里一段 `id: maapilot` 写后端的启动命令（这个文件夹的 Python 跑 `maapilot monitor --idle-exit 600`）。路径都按跑命令的 MaaPilot 文件夹来定。
+改之前每个文件备份成 `<文件>.bak-<时间>-maapilot`，只动 MaaPilot 这几处；重复跑结果一样。不重启 DSH。改 DSH 的配置，跑之前先问用户。
+
+| 命令 | 说明 |
+|---|---|
+| `plugin install dsh [--profile <名字>] [--port P] [--home <DSH 文件夹>] [--no-check]` | 装进所有带界面的配置（没有界面的 headless 跳过；`--profile` 可写多次）。装完用 `dsh --profile <名字> --dump-config` 核对只有一条带启动设置的 `maapilot`（桌面版的配置只有桌面版读得了，不核对）。`data`：`{profiles: [{profile, changed, check}], restart, root, lines}`；`restart` 是要重启 DSH 的配置 |
+| `plugin remove dsh [--profile <名字>] [--home …]` | 从配置里删掉这三处（默认所有配置；不动 `plugins/dsh` 本身）。`data`：`{profiles, restart, lines}` |
+| `plugin status dsh [--home …]` | 每个配置装了没有、插件和后端是不是指向这个文件夹：`data.profiles[]`：`{profile, ui, installed, ok, problems, cwd}` |
 ## private/ 文件
 
 `private/` 不入库，由程序和 setup 创建。`MAAPILOT_PRIVATE` 环境变量可以指到别处（测试用）。
