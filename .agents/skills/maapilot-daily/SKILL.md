@@ -1,6 +1,6 @@
 ---
 name: maapilot-daily
-description: 明日方舟日常 via MaaPilot —— 定时日常到点叫醒你时的整套做法（daily run 跑公招、基建、信用商店、剿灭；出错接管后接着跑；按目标优先级刷理智、养成；领奖励、对账、daily done 收尾、当场汇报）、用户说跑一次日常、没收尾的日常、"今天做了什么"、改日常的时间和内容。Use when the harness's in-session schedule wakes you with 定时日常, the user says 跑一次日常 / 重新做日常 / 今天做了什么 / 日常改成几点 / 不做某项, or the startup check shows daily_open (daily / routine / farming / report).
+description: 明日方舟日常：定时日常醒来、跑一次日常、接着收尾、汇报、改日常的时间和内容。用于定时日常的提示、启动检查有 daily_open，或用户说跑一次日常 / 今天做了什么 / 日常改成几点 / 不做某项。
 ---
 
 # maapilot-daily：日常
@@ -68,7 +68,7 @@ harness 的定时到点给你一句"定时日常（04:40）：按 skill maapilot
 
 结果里的 `update` 不为空（有新版本还没跟用户说，或者好几天没查到版本信息）：按 `maapilot-update` 说；用户不在时写进"要你决定的事"。
 
-结果里有 `memory_tidy: true`（用户偏好满一个月没整理）：收尾前按 `maapilot-memory` 整理；用户不在时也做，只改那里说可以直接改的。没有这个字段就不用提。
+结果里有 `memory_tidy: true`（用户偏好满一个月没整理）：收尾前按 `docs/memory-tidy.md` 整理；用户不在时也做，只改那里说可以直接改的。没有这个字段就不用提。
 
 ## 目标部分（`goals_pending`）
 

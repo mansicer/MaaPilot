@@ -80,8 +80,8 @@ def test_bad_tidy_record_falls_back_to_files():
 
 def test_report_line_only_when_due():
     from maapilot.flows import report
-    assert any("maapilot-memory" in ln for ln in report.summary_lines({"memory_tidy": True}))
-    assert not any("maapilot-memory" in ln for ln in report.summary_lines({}))
+    assert any("memory-tidy.md" in ln for ln in report.summary_lines({"memory_tidy": True}))
+    assert not any("memory-tidy.md" in ln for ln in report.summary_lines({}))
 
 
 def test_no_claude_memory_no_dir():

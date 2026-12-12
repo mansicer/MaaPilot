@@ -864,7 +864,7 @@ v0.2.0 起只有一种做法：**agent 在场**（用户开着的会话里）。
 接着跑的几段合在一起；有的话「要注意」（和 `lines` 的"告警："）里写一条"回首页时看到了活动签到页，被程序关掉了，奖励没领：领奖励交给 agent"，`next` 提示收尾前 `input home` 回去看。
 不算问题（`has_problem` 不看它），agent 按 `maapilot-daily`「活动签到」处理。MAA 自己（`maa-cli` 的任务里）关掉的看不到。
 `update`：版本信息（开头查过的缓存，同 `doctor --brief` 的 `update`），有内容时 `lines` 里有对应的行，agent 按 `maapilot-update` 说；查不到不算日常的错。
-`memory_tidy`：`true` 表示用户偏好离上次整理满 30 天（没整理过按最早的偏好文件算），`lines` 里有一行，agent 按 `maapilot-memory` 整理；没到期没有这个字段。
+`memory_tidy`：`true` 表示用户偏好离上次整理满 30 天（没整理过按最早的偏好文件算），`lines` 里有一行，agent 按 `docs/memory-tidy.md` 整理；没到期没有这个字段。
 `news`：官方日程（开头拉过的缓存，同 `doctor --brief` 的 `news`）；`due` 不为空时 `lines` 里有一行，agent 按 `maapilot-events` 跟用户说、`news told`。
 `lines`：每次都给的几句中文（怎么结束的、维护时段、目标变动、到期要看的、没做成的项、官方日程……），agent 照着转述。
 
@@ -1158,7 +1158,7 @@ agent 把标题（一行，最多 200 字）和正文写成 UTF-8 文件（规�
 
 ## memory —— 用户偏好（不碰模拟器）
 
-`maapilot memory tidied`：记下这次整理偏好的时间（`private/memory/.last-tidy`），`data`：`{tidied_at}`。偏好文件由 agent 直接读写，这条只管提醒的时间，见 skill `maapilot-memory`。
+`maapilot memory tidied`：记下这次整理偏好的时间（`private/memory/.last-tidy`），`data`：`{tidied_at}`。偏好文件由 agent 直接读写，这条只管提醒的时间，见 `docs/memory-tidy.md`。
 
 `maapilot memory import`：一次性搬家。还没有 `private/memory/MEMORY.md`、也没搬过（没有记号文件 `private/memory/.imported-from-claude`）时，
 把 Claude Code 给这个项目记的自动记忆（偏好以前的位置）里的 `.md` 复制过来（目录已经在也照样搬；同名文件不覆盖；原来的不删），

@@ -1,6 +1,6 @@
 ---
 name: maapilot-base
-description: 明日方舟基建 via MaaPilot —— 加工站合成材料（精英材料、T3/T4、聚酸酯组、聚合剂……）、合成顺序与加工站干员心情、换心情满的干员、制造站改产双芯片与改回、芯片助剂兑换、其他基建操作。Use when the user says 合成/合 N 个/加工站/制造站/改产/双芯片/芯片助剂/基建, or a goal needs crafted materials (craft / workshop / manufacture / infrastructure).
+description: 明日方舟基建：加工站合成材料（含加工站干员心情）、制造站改产双芯片、芯片助剂。用于用户说合成 / 合 N 个 / 加工站 / 制造站 / 双芯片 / 基建，或目标要合材料时。
 ---
 
 # maapilot-base：合成与基建

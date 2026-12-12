@@ -1,6 +1,6 @@
 ---
 name: maapilot-recovery
-description: 明日方舟出错恢复 via MaaPilot —— MAA 任务失败、页面卡住、弹窗、公告、掉线重登、服务器维护、回首页、模拟器被占用、货币对账停机（合成玉/源石减少）；日常里某项失败交回你时接管这一项、处理完接着跑。Use when a maapilot command fails, the game is stuck on an unknown page, the game went offline, doctor fails, the lock is busy, guard stopped, or a daily run hands a failed task back to you (recover / stuck / offline / error / guard).
+description: 出错恢复：MAA 任务失败、页面卡住、掉线、维护、模拟器被占用、货币对账停机、日常把失败的一项交回你。用于 maapilot 命令失败、游戏卡住或掉线、guard 停机、日常 handoff。
 ---
 
 # maapilot-recovery：出错了怎么办

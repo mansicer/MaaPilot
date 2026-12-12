@@ -1,6 +1,6 @@
 ---
 name: maapilot-battle
-description: 明日方舟打关卡 via MaaPilot —— 刷已三星的关（maa fight）、打没打过的关（MAA 作业站找作业 + 自动编队 + maa copilot）、剿灭、推主线、模组任务、悖论模拟；先按干员练度判断打不打得过，打完核对 3 星，打不过就说缺什么、问要不要加成长期目标。Use when the user says 打某关/刷某关/剿灭/推图/主线/模组任务/悖论模拟/作业, or a goal needs a stage cleared (battle / stage / copilot / annihilation / paradox simulation).
+description: 明日方舟打关卡：刷已三星的关、用作业打新关、剿灭、主线、模组任务、悖论模拟、突袭。用于用户说打某关 / 刷某关 / 剿灭 / 推图 / 作业 / 模组任务 / 悖论模拟，或目标要通关时。
 ---
 
 # maapilot-battle：打关卡

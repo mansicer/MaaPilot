@@ -4,7 +4,7 @@ agent 自己读写这些文件（格式见 AGENTS.md「用户偏好」）；程�
 - 启动检查（doctor --brief）带上 MEMORY.md 的目录行，会话一开始 agent 就看到；
 - 一次性搬家（`memory import`、`doctor --fix`）：还没有 private/memory/MEMORY.md、也没搬过时，把 Claude Code 给这个项目记的
   自动记忆（以前的位置）复制过来。启动检查只看不写：有能搬的就列在 `importable` 里，agent 跑 `memory import`；
-- 记上次整理的时间：满一个月后日常结果带上 memory_tidy，agent 按 skill maapilot-memory 整理（`memory tidied` 记下）。
+- 记上次整理的时间：满一个月后日常结果带上 memory_tidy，agent 按 docs/memory-tidy.md 整理（`memory tidied` 记下）。
 """
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 ---
 name: maapilot-events
-description: 明日方舟官方日程 via MaaPilot —— 看官方公告里的停机维护、版本更新、新活动（SideStory 等）；维护后更新模拟器里的游戏和数据；活动开始时向用户说明活动内容、问要不要改这段时间的日常安排，用户同意了写成带期限的活动目标。Use when a daily run result carries news / maintenance, the startup check lists 官方日程 due items, a daily run hands over game_update, or the user asks about 活动/维护/更新/新版本/昨日海 (events / maintenance / update).
+description: 明日方舟官方日程：维护、游戏版本更新、新活动的告知与安排。用于启动检查或日常结果带官方日程消息、日常交回 game_update，或用户问活动 / 维护 / 游戏更新时。
 ---
 
 # maapilot-events：维护、更新、活动

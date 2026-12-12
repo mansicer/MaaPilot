@@ -165,7 +165,7 @@ def summary_lines(d: dict) -> list[str]:
     for u in (d.get("update") or {}).get("lines") or []:
         lines.append(f"版本更新：{u}（maapilot-update）")
     if d.get("memory_tidy"):
-        lines.append("用户偏好一个月没整理了，收尾前整理一次（maapilot-memory）")
+        lines.append("用户偏好一个月没整理了，收尾前整理一次（docs/memory-tidy.md）")
     return lines
 
 

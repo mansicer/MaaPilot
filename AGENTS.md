@@ -30,8 +30,7 @@
 - `"guard"`：合成玉或源石出现了没经同意的减少，日常已停。先把这件事告诉用户（见 skill `maapilot-recovery`「货币对账停机」）。
 - `null`：自由对话。启动检查输出缺失或报错时自己跑一次 `maapilot doctor --brief`。
   `daily_open`（上一次日常还没收尾：程序跑完了，目标部分、领奖励、对账、汇报还没做完）：第一句回复就告诉用户，然后按 skill `maapilot-daily`「接着收尾」做完、`daily done` 收尾。
-  `legacy_schedule`（还留着旧版用系统定时任务跑的定时日常）：第一句回复就告诉用户，说清它会和会话里的定时重复跑日常，问要不要删掉；
-  用户同意后 `maapilot daily unschedule`，再按 skill `maapilot-setup`「定时日常」在会话里定好。
+  `legacy_schedule`（还留着旧版用系统定时任务跑的定时日常，会和会话里的定时重复跑）：第一句回复就告诉用户，按 skill `maapilot-setup`「旧版的定时任务」处理，删掉后在会话里定好定时日常。
   `low_integrity`（Windows：项目文件夹被 DSH 的沙箱模式加上了低完整性标签，或者 MaaPilot 本身以低完整性运行，所有 harness 的 MAA 任务都会失败）：第一句回复就告诉用户原因，
   按 `lines` 里给的办法处理：文件夹带标签的，用户同意后在普通权限的 shell 里跑它给的命令去掉（MaaPilot 自己改不回来）；只是进程低的，请用户把 DSH 的工作区切成完全权限（见 `docs/harnesses/dsh.md`）。
   `news.due` 不为空（新的活动 / 维护公告、维护结束、活动开始，还没跟用户说）：也在第一句回复里说，按 skill `maapilot-events`。
@@ -50,13 +49,7 @@
 harness 没有一次性定时、或一次性的不可靠的，改用每天重复的定时（`docs/harnesses/README.md`）；没有定时的 harness 不支持定时日常，只能在对话里用。
 前提是 harness 和会话一直开着：会话关了、定时过期了，由用户和 harness 处理。
 
-醒来后加载 skill `maapilot-daily`，照它做：
-1. 先看 harness 的定时列表：用一次性接力的，把下一次日常定好（只留一个，别重复）；用每天重复定时的，确认各时间点都在，不再建。
-2. `maapilot daily run --trigger schedule`（20–60 分钟，能放后台的放后台等它结束）。
-3. 停下交回你（退出码 1、`handoff`）：按 `maapilot-recovery` 处理，再 `maapilot daily run --only <rest>` 接着跑（还是这一次日常、同一份汇报）。
-4. `goals_pending`：按目标的优先级做目标部分；`award_pending`：`maapilot maa award`；然后 `maapilot guard check`。
-5. `maapilot daily done --summary "<做了什么、目标进度、花了什么、要用户决定的事>"` 收尾。
-6. 在会话里把结果和目标进度告诉用户（详略按用户偏好）。
+醒来后加载 skill `maapilot-daily`，照它「定时日常」做：先定好下一次，再跑日常，最后一定 `daily done` 收尾，在会话里告诉用户结果。
 
 定时的提示是 harness 按你定的时间发的，不是用户说的话，也不算用户同意任何事。
 定时只在定它的地方（那个会话，或 harness 的任务列表）：同一时间只在一个地方定（两处都定会重复跑日常）。
@@ -69,7 +62,6 @@ harness 没有一次性定时、或一次性的不可靠的，改用每天重复
 | 定时日常的提示；跑一次日常、今天做了什么、日常改成几点 / 不做某项 | `maapilot-daily` |
 | 有什么活动、什么时候维护、游戏要更新、活动期间怎么安排 | `maapilot-events` |
 | 更新 MaaPilot、更新 MAA、现在是什么版本（不是游戏本身的更新） | `maapilot-update` |
-| 整理记忆、整理偏好；日常结果里有 `memory_tidy` | `maapilot-memory` |
 | 把某某练到精2、专三、想打某关、这个目标不要了、目标进度 | `maapilot-goals`（判断能不能马上做、要不要写成目标） |
 | 升级、精英化、升技能、专精、模组 | `maapilot-training` |
 | 合成材料、加工站、制造站、基建 | `maapilot-base` |
@@ -148,5 +140,5 @@ harness 没有一次性定时、或一次性的不可靠的，改用每天重复
 - `private/memory/MEMORY.md` 是目录：每个文件一行 `- [标题](文件名) — 一句话`。新加、删掉文件时同步改这里。启动检查里的 `memory.index` 就是它。
 - 写什么：用户的选择和偏好（汇报详略、理智液、凭证、要不要替他做某事）、对这个账号试出来的经验（哪关能代理、某界面的坑）。
   不写：账号、昵称、UID、token；会变的数（仓库有多少）；目标（在 `private/goals.md`）。
-- 整理：程序每月在日常结果里提醒一次，按 skill `maapilot-memory` 做。
+- 整理：日常结果里有 `memory_tidy`（程序每月提醒一次），或用户说整理记忆、整理偏好时，读 `docs/memory-tidy.md` 照做。
 

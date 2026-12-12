@@ -1,9 +1,4 @@
----
-name: maapilot-memory
-description: 整理用户偏好记录 private/memory/ via MaaPilot —— 合并重复、修好目录、把矛盾或过时的挑出来问用户。Use when a daily run result carries memory_tidy (每月一次), or the user says 整理记忆 / 整理偏好 / 你记的东西有点乱 (memory / preferences / tidy).
----
-
-# maapilot-memory：整理用户偏好
+# 整理用户偏好（private/memory/）
 
 偏好是用户亲口说的话。整理只是让记录好找，不替用户改主意。文件格式见 AGENTS.md「用户偏好」。
 

@@ -369,7 +369,7 @@ def test_daily_result_mentions_memory_tidy_only_when_due(capsys, env, monkeypatc
     run(capsys, "daily", "done", "--summary", "x")
     monkeypatch.setattr(memory, "tidy_due", lambda: True)
     code, out = run(capsys, "daily", "run")
-    assert out["data"]["memory_tidy"] is True and any("maapilot-memory" in ln for ln in out["data"]["lines"])
+    assert out["data"]["memory_tidy"] is True and any("memory-tidy.md" in ln for ln in out["data"]["lines"])
 
 
 def test_memory_tidy_cleared_when_resuming_after_tidying(capsys, env, monkeypatch):
@@ -379,7 +379,7 @@ def test_memory_tidy_cleared_when_resuming_after_tidying(capsys, env, monkeypatc
     assert out["data"]["memory_tidy"] is True
     monkeypatch.setattr(memory, "tidy_due", lambda: False)
     code, out = run(capsys, "daily", "run", "--only", "award")
-    assert "memory_tidy" not in out["data"] and not any("maapilot-memory" in ln for ln in out["data"]["lines"])
+    assert "memory_tidy" not in out["data"] and not any("memory-tidy.md" in ln for ln in out["data"]["lines"])
 
 
 def test_daily_done_without_goals(capsys, env):
