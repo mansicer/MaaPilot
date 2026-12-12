@@ -14,7 +14,7 @@ import time
 
 from maapilot.crew.core import Game
 from maapilot.knowledge import gamedata
-from maapilot.crew import oplist
+from maapilot.crew import oplist, opmodules, reading
 from maapilot.crew.oplist import open_operator
 
 PROFESSION_CN = {"PIONEER": "先锋", "WARRIOR": "近卫", "TANK": "重装", "SNIPER": "狙击",
@@ -22,6 +22,10 @@ PROFESSION_CN = {"PIONEER": "先锋", "WARRIOR": "近卫", "TANK": "重装", "SN
 
 # --- screen geometry (1280x720 reference space, see maapilot.crew.core) ----------
 PANEL_ROI = (850, 80, 430, 120)        # LV / EXP / max-level block on the operator page
+LEVEL_BADGE_ROI = (850, 80, 200, 135)
+CAP_DIGITS_ROI = (982, 166, 48, 36)   # digits only, without the slash
+CAP_SLASH_X, CAP_SLASH_Y = (965, 985), (160, 190)  # top left of the "/cap" text box
+CAP_DIGITS_MIN_SCORE = 0.9
 BTN_LEVEL_PLUS = (1210, 142)
 BTN_ELITE = (1000, 275)
 BTN_SKILL_UP = (1200, 400)
@@ -58,6 +62,7 @@ def _max_candidates(t: str) -> list[int]:
 # The current level is the big yellow number left of "/cap". Only a tall text box centred in this area counts: the
 # level-up toast puts its own small yellow badge ("8", ~32 px high) just above-right of it (F14).
 BIG_LEVEL_MIN_H = 45
+BIG_LEVEL_TWO_DIGIT_W = 70
 BIG_LEVEL_CX = (870, 990)
 BIG_LEVEL_CY = (100, 170)
 TOAST_WORDS = ("等级提升", "晋升")      # "干员等级提升" / promotion toast; it also covers the EXP bar's MAX
@@ -70,7 +75,7 @@ def _big_level(h) -> bool:
             and BIG_LEVEL_CY[0] <= cy <= BIG_LEVEL_CY[1])
 
 
-def _parse_panel(hits, maxes=None) -> tuple[int | None, int | None]:
+def _parse_panel(hits, maxes=None, *, readonly=False) -> tuple[int | None, int | None]:
     cur = mx = None
     cur_h = 0
     at_max = False
@@ -80,28 +85,51 @@ def _parse_panel(hits, maxes=None) -> tuple[int | None, int | None]:
             ok = [c for c in _max_candidates(t) if maxes is None or c in maxes]
             if ok:
                 mx = ok[0]
-        if _big_level(h) and h.box[3] > cur_h and re.fullmatch(r"[0-9OIl]{1,2}", t):
+        if readonly:
+            t = t.replace("o", "0")
+        if _big_level(h) and h.box[3] > cur_h and re.fullmatch(r"[0-9Il]{1,2}", t):
+            if readonly and len(t) == 1 and h.box[2] >= BIG_LEVEL_TWO_DIGIT_W:  # v3 can drop a digit
+                continue
             cur, cur_h = _num(t), h.box[3]
         if t == "MAX" and h.box[0] > 1150 and h.box[1] < 160:  # EXP bar shows MAX at phase cap
             at_max = True
+    if readonly and at_max and mx is None and maxes and cur == max(maxes):
+        mx = cur
     if at_max and mx is not None:
         cur = mx                                  # the big yellow number OCRs badly (55 -> 65)
+    if readonly and cur is not None and (cur < 1 or (mx is not None and cur > mx)):
+        cur = None
     return cur, mx
 
 
-def _panel_hits(g: Game) -> list:
+def _panel_hits(g: Game):
     """OCR the panel; while a level-up / promotion toast covers it, wait (at most TOAST_WAITS reads)."""
     hits = []
     for i in range(TOAST_WAITS):
-        hits = g.ocr(PANEL_ROI)
+        img = g.screencap()
+        hits = g.ocr(PANEL_ROI, img)
         if not any(w in h.text for h in hits for w in TOAST_WORDS):
             break
         if i < TOAST_WAITS - 1:
             time.sleep(1)
-    return hits
+    return img, hits
 
 
-def read_panel(g: Game, maxes: list[int] | None = None, confirm: bool = False) -> tuple[int | None, int]:
+def _confirmed_cap(g: Game, img, hits, maxes) -> int | None:
+    # OCR can read "/60" as "160". Never strip a leading 1 to authorize an upgrade.
+    for h in hits:
+        x, y = h.box[:2]
+        if (CAP_SLASH_X[0] <= x <= CAP_SLASH_X[1] and CAP_SLASH_Y[0] <= y <= CAP_SLASH_Y[1]
+                and re.fullmatch(r"1[0-9]{2}", h.text)):
+            digits = h.text[1:]
+            if int(digits) in maxes:
+                check = g.ocr(CAP_DIGITS_ROI, img)
+                if len(check) == 1 and check[0].text == digits and check[0].score >= CAP_DIGITS_MIN_SCORE:
+                    return int(digits)
+    return None
+
+
+def read_panel(g: Game, maxes: list[int] | None = None, confirm: bool = False, *, readonly=False) -> tuple[int | None, int]:
     """Return (current level, max level of the current phase) from the operator page.
     maxes: the operator's phase caps; a max-level reading outside them counts as unread.
     confirm: the same (level, cap) must be read twice in a row (after a level-up / promotion).
@@ -111,7 +139,19 @@ def read_panel(g: Game, maxes: list[int] | None = None, confirm: bool = False) -
     last = None
     tries = PANEL_TRIES + (1 if confirm else 0)
     for i in range(tries):
-        cur, m = _parse_panel(_panel_hits(g), maxes)
+        img, hits = _panel_hits(g)
+        cur, m = _parse_panel(hits, maxes, readonly=readonly)
+        if not any(w in h.text for h in hits for w in TOAST_WORDS):
+            if m is None and maxes and cur is not None:
+                checked = _confirmed_cap(g, img, hits, maxes)
+                if checked is not None and 1 <= cur <= checked:
+                    m = checked
+            if readonly and (cur is None or m is None):
+                # The dial may contain only /90 and the full panel only MAX. Use one frame.
+                dial = g.ocr(LEVEL_BADGE_ROI, img)
+                level, cap = _parse_panel(dial, maxes, readonly=True)
+                if cap is not None and m in (None, cap) and (cur is None or level in (None, cur)):
+                    cur, m = _parse_panel(hits + dial, maxes, readonly=True)
         mx = m if m is not None else mx
         if cur is not None and m is not None:
             if not confirm or (cur, m) == last:
@@ -173,9 +213,8 @@ DIAL_READ_MISSES = 3
 DIAL_STALLS = 3
 DIAL_MOVES = 40
 CALC_WAITS = 4
-_DIGIT_FIX = str.maketrans({"O": "0", "D": "0", "Q": "0", "I": "1", "L": "1", "|": "1", "!": "1", "]": "1",
-                            "[": "1", "{": "1", "}": "1", "亻": "1", "丨": "1", "｜": "1",
-                            "S": "5", "B": "8", "G": "6"})
+_DIGIT_FIX = reading.LABEL_DIGITS | str.maketrans({"O": "0", "D": "0", "Q": "0", "B": "8",
+                                                   "!": "1", "]": "1", "[": "1", "{": "1", "}": "1"})
 _DIGIT_AMBIG = {"Z": "27", "T": "17"}   # 7 often reads as Z, 1 (thin font) as T; T may also be a 7: try each
 
 
@@ -314,9 +353,17 @@ def promote(g: Game) -> None:
     raise UpgradeError("did not return to operator page after promotion")
 
 
-def read_rank(g: Game) -> int | None:
-    for h in g.ocr((1100, 340, 180, 80)):
-        m = re.search(r"RANK\s*(\d)", h.text.replace("Z", "7").replace("l", "1"))
+SKILL_RANK_ROI = (1100, 340, 180, 80)
+
+
+def read_rank(g: Game, *, readonly: bool = False) -> int | None:
+    for h in g.ocr(SKILL_RANK_ROI):
+        if readonly:
+            rank = reading.label_digit(h.text, "RANK", 7)
+            if rank is not None:
+                return rank
+            continue  # Z（2 / 7）等歧义留给专精按钮核对。
+        m = re.fullmatch(r"RANK\s*([1-7])", h.text.strip().replace("Z", "7").replace("l", "1"))
         if m:
             return int(m.group(1))
     if g.find(r"专精", (1140, 380, 120, 40)):          # 专精 button only exists at rank 7
@@ -380,14 +427,43 @@ def _open_operator_page(g: Game, name: str) -> dict:
     return info
 
 
-def read_operator(g: Game, name: str) -> dict:
+# 技能图标上方的专精徽记，以各自最上面一点为原点，另外核对三处暗底。
+MASTERY_TOP = ((894, 341), (982, 341), (1070, 341))
+MASTERY_DOTS = ((0, 0), (-4, 7), (4, 7))
+MASTERY_BACKGROUND = ((-8, -2), (8, -2), (0, 12))
+MASTERY_BG_MAX = 48
+MASTERY_UNLIT = (52, 86)
+MASTERY_LIT_MIN = 205
+
+
+def _read_mastery(img, x: int, y: int) -> int | None:
+    if any(img[y + dy, x + dx].mean() >= MASTERY_BG_MAX for dx, dy in MASTERY_BACKGROUND):
+        return None
+    dots = [img[y+dy-1:y+dy+2, x+dx-1:x+dx+2].mean() for dx, dy in MASTERY_DOTS]
+    if not all(MASTERY_UNLIT[0] <= d <= MASTERY_UNLIT[1] or d >= MASTERY_LIT_MIN for d in dots):
+        return None
+    return sum(int(d >= MASTERY_LIT_MIN) for d in dots)
+
+
+def read_details(g: Game, name: str, skills: int) -> tuple[list[int | None], dict | None]:
+    """Read mastery and the equipped module from the same operator-page frame."""
+    img = g.screencap()
+    mastery = [_read_mastery(img, x, y) for x, y in MASTERY_TOP[:skills]]
+    try:
+        return mastery, opmodules.read_equipped(g, img, name)
+    except Exception as e:
+        e.mastery = mastery
+        raise
+
+
+def read_operator(g: Game, name: str, *, readonly: bool = False) -> dict:
     """Read-only: open `name`'s operator page and read {name, elite, level, skill}; taps nothing that consumes.
     level is None when the big number cannot be read, skill None when the rank cannot be read (or no skills).
-    No phase cap on the panel -> UpgradeError (read_panel)."""
+    Only state op may use the extra OCR fallbacks. Upgrade planning and verification stay strict."""
     info = _open_operator_page(g, name)
     maxes = info["max_levels"]
-    cur, mx = read_panel(g, maxes)
-    skill = read_rank(g) if info["skills"] > 0 else None
+    cur, mx = read_panel(g, maxes, readonly=readonly)
+    skill = read_rank(g, readonly=readonly) if info["skills"] > 0 else None
     return {"name": name, "elite": maxes.index(mx), "level": cur, "skill": skill}
 
 

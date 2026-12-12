@@ -331,6 +331,8 @@ def test_gamedata_fixture_accepted(table):
     ("stage_table", lambda t: t["stages"]["main_01-07"].pop("apCost"), "stage_table.stages[].apCost"),
     ("gamedata_const", lambda t: t.pop("evolveGoldCost"), "gamedata_const.evolveGoldCost"),
     ("uniequip_table", lambda t: t["equipDict"]["uniequip_002_amiya"].pop("itemCost"), "uniequip_table.equipDict[].itemCost"),
+    ("uniequip_table", lambda t: t["equipDict"]["uniequip_002_amiya"].pop("typeName1"), "uniequip_table.equipDict[].typeName1"),
+    ("uniequip_table", lambda t: t["equipDict"]["uniequip_002_amiya"].pop("typeName2"), "uniequip_table.equipDict[].typeName2"),
     ("building_data", lambda t: t["workshopFormulas"]["1"].pop("costs"), "building_data.workshopFormulas[].costs"),
     ("skill_table", lambda t: t["skchr_amiya_2"].pop("levels"), "skill_table[].levels"),
 ])

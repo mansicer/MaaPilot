@@ -41,6 +41,128 @@ def show(game, name: str):
     return game
 
 
+@pytest.mark.parametrize("screen,name,level,mastery,module", [
+    ("op_90_030_original", "星熊", 90, [0, 3, 0], {"type": "original", "level": 0}),
+    ("op_80_000_x3", "歌蕾蒂娅", 80, [0, 0, 0], {"type": "X", "level": 3}),
+    ("op_90_020_y2", "圣聆初雪", 90, [0, 2, 0], {"type": "Y", "level": 2}),
+    ("op_90_003_x3", "维什戴尔", 90, [0, 0, 3], {"type": "X", "level": 3}),
+])
+def test_operator_detail(game, screen, name, level, mastery, module):
+    from maapilot.crew import upgrade
+    g = show(game, screen)
+    assert upgrade.read_panel(g, [50, 80, 90], readonly=True) == (level, 90)
+    assert upgrade.read_details(g, name, 3) == (mastery, module)
+    assert not g.actions
+
+
+# 只保留卡片和页面标记。前三张来自明日方舟《模组陈列室及模组优化内容前瞻》
+# https://www.bilibili.com/opus/1024867926601105408
+@resources.needs_data("uniequip_table")
+@needs_chars
+@pytest.mark.parametrize("screen,name,want", [
+    ("modules_x1_y1", "左乐", {"X": 1, "Y": 1}),
+    ("modules_locked_x", "佩佩", {"X": 0}),
+    ("modules_x3", "煌", {"X": 3}),
+    ("modules_x2_locked_y", "艾雅法拉", {"X": 2, "Y": 0}),
+    ("modules_x3_locked_y", "歌蕾蒂娅", {"X": 3, "Y": 0}),
+    ("modules_d3_locked_y", "逻各斯", {"D": 3, "Y": 0}),
+    ("modules_locked_y_alpha", "菲亚梅塔", {"Y": 0, "A": 0}),
+])
+def test_module_inventory(game, monkeypatch, screen, name, want):
+    from maapilot.crew import opmodules
+    g = show(game, "op_90_030_original")
+    tap = g.tap
+
+    def open_cards(x, y, delay):
+        tap(x, y, delay)
+        if len(g.actions) == 1:
+            g.show(SCREENS / f"{screen}.png")
+        elif (x, y) == (44, 40):
+            g.show(SCREENS / "op_90_030_original.png")
+
+    monkeypatch.setattr(g, "tap", open_cards)
+    modules, shots = opmodules.read_modules(g, name, {"type": "original", "level": 0})
+    assert {m["type"]: m["level"] for m in modules if m["level"] is not None} == want
+    assert all(m["unlocked"] is None for m in modules if m["type"] not in want)
+    assert shots and [a[0] for a in g.actions].count("tap") == 2
+    assert 1160 <= g.actions[0][1] <= 1235 and g.actions[-1] == ("tap", 44, 40)
+    if all(m["level"] is not None for m in modules):
+        assert len(shots) == 1 and not any(a[0] == "swipe" for a in g.actions)
+
+
+@resources.needs_data("uniequip_table")
+@needs_chars
+@pytest.mark.parametrize("screen,name,kind,stage", [
+    ("op_d3", "逻各斯", "D", 3),
+    ("op_x1", "白面鸮", "X", 1),
+])
+def test_equipped_module_code_and_stage(game, screen, name, kind, stage):
+    from maapilot.crew import upgrade
+    g = show(game, screen)
+    assert upgrade.read_details(g, name, 3)[1] == {"type": kind, "level": stage}
+    assert not g.actions
+
+
+@resources.needs_data("uniequip_table")
+@needs_chars
+def test_equipped_module_proves_only_its_own_type(game):
+    from maapilot.crew import opmodules
+    g = show(game, "op_90_003_x3")
+    modules, shots = opmodules.read_modules(g, "维什戴尔", {"type": "X", "level": 3})
+    assert modules == [{"type": "X", "level": 3, "unlocked": True}]
+    assert not shots and not g.actions
+    g = show(game, "op_50_cap60")  # 没看到管理入口，不能点
+    modules, shots = opmodules.read_modules(g, "泥岩", {"type": "Y", "level": 2})
+    assert {m["type"]: m["level"] for m in modules} == {"X": None, "Y": 2}
+    assert not shots and not g.actions
+
+
+def test_operator_phase_cap_with_misread_slash(game):
+    from maapilot.crew import upgrade
+    g = show(game, "op_50_cap60")
+    assert upgrade.read_panel(g, [45, 60, 70], confirm=True) == (50, 60)
+    assert not g.actions
+
+
+def test_operator_rank_one(game, monkeypatch):
+    from maapilot.crew import upgrade
+    g = show(game, "op_rank1")
+    info = {"skills": 3, "max_levels": [50, 80, 90]}
+    monkeypatch.setattr(upgrade, "_open_operator_page", lambda g, name: info)
+    monkeypatch.setattr(upgrade, "read_panel", lambda *a, **kw: (1, 50))
+    assert upgrade.read_operator(g, "塔露拉", readonly=True)["skill"] == 1
+    if OCR_GEN == "v3":  # RANKI 只供查询，不据此开始培养
+        assert upgrade.read_operator(g, "塔露拉")["skill"] is None
+    assert not g.actions
+
+
+def test_invisible_operator_details_are_unknown(game):
+    from maapilot.crew import upgrade
+    g = show(game, "op_50_cap60")  # skill and module areas masked out
+    assert upgrade.read_details(g, "砾", 2) == ([None, None], None)
+    assert not g.actions
+
+
+def test_max_level_missing_cap():
+    from maapilot.crew import upgrade
+    from maapilot.crew.core import OcrHit
+    # Live OCR dropped /90; the saved JPEG instead drops MAX with v3.
+    hits = [OcrHit("90", (877, 104, 102, 71), 0.999), OcrHit("MAX", (1188, 136, 44, 18), 1.0)]
+    assert upgrade._parse_panel(hits, [50, 80, 90], readonly=True) == (90, 90)
+    assert upgrade._parse_panel(hits, [50, 80, 90])[1] is None
+    assert upgrade._parse_panel([h for h in hits if h.text != "MAX"], [50, 80, 90], readonly=True)[1] is None
+
+
+def test_truncated_level_is_not_recorded():
+    from maapilot.crew import upgrade
+    from maapilot.crew.core import OcrHit
+    hits = [OcrHit("9", (884, 111, 85, 58), 0.84), OcrHit("/9O", (979, 172, 37, 22), 0.86),
+            OcrHit("MX", (1191, 137, 40, 17), 0.94)]
+    assert upgrade._parse_panel(hits, [50, 80, 90], readonly=True) == (None, 90)
+    hits[0] = OcrHit("9", (905, 111, 45, 58), 0.99)
+    assert upgrade._parse_panel(hits, [50, 80, 90], readonly=True) == (9, 90)
+
+
 # ---- 首页理智 ------------------------------------------------------------------
 # 大号数字里的"1"OCR 认不好（旧读法：110 → 0、114 → 4、116 → 6、130 → 29/730、152 → 52、180 → 80、94 → 294）
 HOME_SANITY = [0, 2, 18, 34, 41, 94, 104, 110, 114, 116, 130, 152, 180, 189, 190, 358]
@@ -233,12 +355,13 @@ def test_oplist_first_card_level(game):
 @pytest.mark.parametrize("fixture, name, card", [
     ("oplist_左乐", "左乐", (668, 800)),                 # 右边紧挨着羽毛笔（828 起）
     ("oplist_流星_drifted", "流星", (1050, 1185)),       # 右边是白金（1210 起）
+    ("oplist_single_mountain", "山", (948, 1080)),
 ])
 @needs_chars
 def test_oplist_taps_card_middle(game, fixture, name, card):
     from maapilot.crew import oplist
     g = show(game, fixture)
-    hit = next(h for h in oplist._names_on_screen(g) if oplist.is_name(h.text, name))
+    hit = next(h for h in oplist._names_on_screen(g, target=name) if oplist.is_name(h.text, name))
     x, _ = oplist.card_tap(hit)
     assert card[0] + 40 <= x <= card[1] - 40
 

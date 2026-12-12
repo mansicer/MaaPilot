@@ -1,6 +1,7 @@
 """op upgrade / mastery、craft：快捷脚本换成假的，Game 换成假的，不碰模拟器。"""
 import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -58,6 +59,351 @@ def test_upgrade_ok(capsys, monkeypatch):
     (row,) = journal_rows()
     assert row["command"] == "op upgrade" and row["ok"] is True
     assert lock.current() is None
+
+
+def test_state_op_reads_max_and_cap_from_same_frame(monkeypatch):
+    # Mon3tr: the full panel only saw MAX, the dial only saw /90.
+    frame = object()
+    g = FakeGame()
+    g.screencap = lambda: frame
+
+    def ocr(roi, img=None):
+        assert img is frame
+        if roi == upgrade.PANEL_ROI:
+            return [core.OcrHit("MAX", (1186, 135, 47, 20), 1)]
+        assert roi == (850, 80, 200, 135)
+        return [core.OcrHit("/90", (967, 169, 50, 28), 1)]
+
+    g.ocr = ocr
+    monkeypatch.setattr(upgrade, "PANEL_TRIES", 1)
+    assert upgrade.read_panel(g, [50, 80, 90], readonly=True) == (90, 90)
+    with pytest.raises(upgrade.UpgradeError):
+        upgrade.read_panel(g, [50, 80, 90])
+
+
+@pytest.mark.parametrize("digits,score", [("", 1), ("70", 1), ("160", 1), ("60", .89), ("60", .9)])
+def test_upgrade_requires_matching_cap(monkeypatch, digits, score):
+    g = FakeGame()
+    g.screencap = lambda: object()
+    g.ocr = lambda roi, img=None: (
+        [core.OcrHit("50", (879, 107, 100, 66), 1), core.OcrHit("160", (967, 169, 51, 29), .9)]
+        if roi == upgrade.PANEL_ROI else [core.OcrHit(digits, (982, 166, 35, 33), score)])
+    monkeypatch.setattr(upgrade, "PANEL_TRIES", 1)
+    if digits == "60" and score >= .9:
+        assert upgrade.read_panel(g, [45, 60, 70]) == (50, 60)
+    else:
+        with pytest.raises(upgrade.UpgradeError):
+            upgrade.read_panel(g, [45, 60, 70])
+
+
+def test_only_state_op_accepts_inferred_cap(capsys, monkeypatch):
+    from maapilot.flows import _common
+    from maapilot.tools import live_box
+    info = {"max_levels": [50, 80, 90], "skills": 3}
+    monkeypatch.setattr(_common, "check_operator", lambda name: info)
+    monkeypatch.setattr(upgrade, "_open_operator_page", lambda g, name: info)
+    monkeypatch.setattr(upgrade, "_panel_hits", lambda g: (None, [
+        core.OcrHit("90", (877, 104, 102, 71), 1), core.OcrHit("MAX", (1188, 136, 44, 18), 1)]))
+    monkeypatch.setattr(upgrade, "PANEL_TRIES", 1)
+    monkeypatch.setattr(upgrade, "read_rank", lambda g, **kw: 7)
+    monkeypatch.setattr(upgrade, "read_details", lambda *a: ([0, 3, None], None))
+    monkeypatch.setattr(upgrade.opmodules, "read_modules", lambda *a: (None, []))
+    monkeypatch.setattr(upgrade, "leave_list_unfiltered", lambda g: None)
+    monkeypatch.setattr(upgrade, "upgrade_one", lambda *a: pytest.fail("不能使用推断的等级开始培养"))
+    code, out = run(capsys, "state", "op", "遥", "--full")
+    assert code == 0 and out["data"]["level"] == 90
+    assert out["data"]["unread"] == ["专精", "模组"]
+    assert live_box.load()["遥"]["mastery"] == {"1": 0, "2": 3}
+    assert run(capsys, "op", "upgrade", "遥", "--skill", "7")[0] == 1
+    assert op._verify_upgrade(FakeGame(), "遥", 2, 90, 7, Exception()) is None
+
+
+@pytest.mark.parametrize("elite, flags", [(2, ()), (1, ()), (1, ("--full",)), (0, ("--full",))])
+def test_state_op_skips_extra_recognition(capsys, monkeypatch, elite, flags):
+    from maapilot.flows import _common
+    from maapilot.tools import live_box
+    monkeypatch.setattr(_common, "check_operator", lambda name: {"skills": 3})
+    monkeypatch.setattr(upgrade, "read_operator", lambda g, name, **kw: {"elite": elite, "level": 50, "skill": 7})
+    monkeypatch.setattr(upgrade, "read_details", lambda *a: pytest.fail("不应读取额外练度"))
+    monkeypatch.setattr(upgrade, "leave_list_unfiltered", lambda g: None)
+    code, out = run(capsys, "state", "op", "遥", *flags)
+    assert code == 0 and out["data"]["unread"] == ([] if flags else ["专精", "模组"])
+    assert "mastery" not in out["data"] and "equipped_module" not in out["data"]
+    assert "mastery" not in live_box.load()["遥"]
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_state_op_full_no_modules_vs_missing_table(capsys, monkeypatch, available):
+    from maapilot.flows import _common
+    from maapilot.knowledge import gamedata
+
+    def entries(name):
+        if not available:
+            raise gamedata.ModuleDataUnavailable()
+        return []
+
+    monkeypatch.setattr(gamedata, "modules_of", entries)
+    monkeypatch.setattr(_common, "check_operator", lambda name: {"skills": 2})
+    monkeypatch.setattr(upgrade, "read_operator", lambda *a, **kw: {"elite": 2, "level": 70, "skill": 7})
+    monkeypatch.setattr(upgrade, "read_details", lambda *a: ([0, 2], None))
+    monkeypatch.setattr(upgrade, "leave_list_unfiltered", lambda g: None)
+    code, out = run(capsys, "state", "op", "遥", "--full")
+    assert code == 0
+    assert out["data"]["modules"] == ([] if available else None)
+    assert out["data"]["unread"] == ([] if available else ["模组"])
+
+
+def test_state_op_full_caches_inventory_not_selection(capsys, monkeypatch):
+    from maapilot.flows import _common
+    from maapilot.tools import common, copilot_cmd, live_box
+    monkeypatch.setattr(_common, "check_operator", lambda name: {"skills": 3})
+    monkeypatch.setattr(upgrade, "read_operator", lambda *a, **kw: {"elite": 2, "level": 90, "skill": 7})
+    monkeypatch.setattr(upgrade, "leave_list_unfiltered", lambda g: None)
+    equipped = {"type": "Y", "level": 2}
+    monkeypatch.setattr(upgrade, "read_details", lambda *a: ([0, 3, 2], equipped))
+    modules = [{"type": "X", "level": 3, "unlocked": True}, {"type": "Y", "level": 2, "unlocked": True}]
+    monkeypatch.setattr(upgrade.opmodules, "read_modules", lambda *a: (modules, []))
+    args = ("state", "op", "泥岩", "--full")
+    code, out = run(capsys, *args)
+    assert code == 0 and out["data"]["unread"] == []
+    assert out["data"]["equipped_module"] == equipped and out["data"]["modules"] == modules
+    modules[0].update(level=None, unlocked=None)
+    assert run(capsys, *args)[1]["data"]["unread"] == ["模组"]
+    saved = live_box.load()["泥岩"]
+    assert saved["modules"] == {"X": 3, "Y": 2} and "equipped_module" not in saved
+    common.write_json(paths.STATE / "box.json", {"source": "maa", "operators": {"泥岩": {"elite": 2}}})
+    req = {"name": "泥岩", "requirements": {"module": 1, "module_level": 3}}
+    result = copilot_cmd.annotate_oper(req, copilot_cmd.load_box(), {})
+    assert result["have"] and not result["gaps"] and not result["unknown"]
+
+
+@pytest.fixture
+def full_op(monkeypatch):
+    from maapilot.flows import _common
+    g = Mock()
+    g.save.side_effect = lambda name: paths.DEBUG_DIR / f"{name}.jpg"
+    g.ctrl.connected = True
+    monkeypatch.setattr(core, "Game", lambda: g)
+    monkeypatch.setattr(_common, "check_operator", lambda name: {"skills": 3})
+    monkeypatch.setattr(upgrade, "read_operator", Mock(return_value={"elite": 2, "level": 90, "skill": 7}))
+    monkeypatch.setattr(upgrade, "_read_mastery", Mock(side_effect=[0, 3, 2]))
+    monkeypatch.setattr(upgrade.opmodules, "read_equipped", Mock(return_value=None))
+    monkeypatch.setattr(upgrade, "leave_list_unfiltered", Mock())
+    return g
+
+
+@pytest.mark.parametrize("stage", ["details", "modules"])
+def test_full_op_optional_failure_keeps_confirmed_readings(capsys, monkeypatch, full_op, stage):
+    from maapilot.tools import live_box
+    live_box.record("泥岩", source="state op", modules={"Y": 3})
+    failure = RuntimeError("OCR failed")
+    if stage == "details":
+        monkeypatch.setattr(upgrade, "read_details", Mock(side_effect=failure))
+    else:
+        monkeypatch.setattr(upgrade.opmodules, "read_modules", Mock(side_effect=failure))
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    data = out["data"]
+    assert code == 0 and data["skill_level"] == 7 and data["shot"].endswith("state_op_泥岩.jpg")
+    assert "OCR failed" in data["detail_error"]
+    assert data["unread"] == (["专精", "模组"] if stage == "details" else ["模组"])
+    cached = live_box.load()["泥岩"]
+    assert (cached["elite"], cached["level"], cached["skill_level"]) == (2, 90, 7)
+    assert cached["modules"] == {"Y": 3}
+    assert cached.get("mastery") == (None if stage == "details" else {"1": 0, "2": 3, "3": 2})
+    upgrade.leave_list_unfiltered.assert_called_once_with(full_op)
+
+
+def test_full_op_second_page_failure_keeps_first_page(capsys, monkeypatch, full_op):
+    from maapilot.crew import opmodules
+    from maapilot.tools import live_box
+    monkeypatch.setattr(opmodules, "_entries", lambda name: [{"typeName2": "X"}, {"typeName2": "Y"}])
+    monkeypatch.setattr(opmodules, "_cards", lambda *a: {"X": 2})
+    full_op.find.return_value = SimpleNamespace(center=(1195, 578))
+    full_op.ocr.side_effect = [[], RuntimeError("OCR failed")]
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    data = out["data"]
+    assert code == 0 and data["unread"] == ["模组"]
+    assert [m["level"] for m in data["modules"]] == [2, None]
+    assert len(data["module_shots"]) == 2
+    assert live_box.load()["泥岩"]["modules"] == {"X": 2}
+    full_op.back.assert_called_once()
+    upgrade.leave_list_unfiltered.assert_called_once_with(full_op)
+
+
+def test_full_op_management_button_error_keeps_equipped_type(capsys, monkeypatch, full_op):
+    from maapilot.tools import live_box
+    monkeypatch.setattr(upgrade.opmodules, "_entries", lambda name: [{"typeName2": "X"}, {"typeName2": "Y"}])
+    upgrade.opmodules.read_equipped.return_value = {"type": "Y", "level": 2}
+    full_op.find.side_effect = RuntimeError("OCR failed")
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    assert code == 0 and out["data"]["unread"] == ["模组"]
+    assert [m["level"] for m in out["data"]["modules"]] == [None, 2]
+    assert live_box.load()["泥岩"]["modules"] == {"Y": 2}
+    full_op.tap_hit.assert_not_called()
+
+
+def test_full_op_equipped_ocr_failure_keeps_mastery(capsys, full_op):
+    from maapilot.tools import live_box
+    upgrade._read_mastery.side_effect = [0, 3, None]
+    upgrade.opmodules.read_equipped.side_effect = RuntimeError("OCR failed")
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    assert code == 0 and out["data"]["unread"] == ["专精", "模组"]
+    assert out["data"]["mastery"] == [0, 3, None]
+    assert live_box.load()["泥岩"]["mastery"] == {"1": 0, "2": 3}
+
+
+@pytest.mark.parametrize("stage", ["basic", "disconnect", "connection_error"])
+def test_full_op_does_not_hide_read_or_device_failure(capsys, full_op, stage):
+    if stage == "basic":
+        upgrade.read_operator.side_effect = RuntimeError("OCR failed")
+    elif stage == "disconnect":
+        full_op.ctrl.connected = False
+        full_op.screencap.side_effect = RuntimeError("no image")
+    else:
+        full_op.screencap.side_effect = ConnectionError("offline")
+    code, out = run(capsys, "state", "op", "泥岩", "--full")
+    assert code == 1 and out["error"]["code"] == "shortcut_failed"
+    if stage != "basic":
+        upgrade.leave_list_unfiltered.assert_called_once_with(full_op)
+
+
+@pytest.mark.parametrize("text,want", [
+    ("RANK 1", 1), ("RANK7", 7), ("RANK|", 1), ("RANK 丨", 1), ("RANK S", 5), ("RANK G", 6),
+    ("RANK 0", None), ("RANK 8", None), ("RANK 10", None), ("RANKING", None), ("RANK T", None), ("RANK Z", None),
+])
+def test_readonly_rank_is_one_digit_after_label(text, want):
+    g = FakeGame()
+    g.ocr = lambda roi: [core.OcrHit(text, (1164, 360, 63, 21), 0.86)]
+    g.find = lambda *a: None
+    assert upgrade.read_rank(g, readonly=True) == want
+    if text in ("RANK|", "RANK 丨", "RANK S", "RANK G"):
+        assert upgrade.read_rank(g) is None
+    if text == "RANK Z":  # Z 可能是 2 或 7，专精按钮可独立确认 7 级
+        g.find = lambda *a: True
+        assert upgrade.read_rank(g, readonly=True) == 7
+
+
+def test_upgrade_panel_and_strict_rank():
+    g = Mock()
+    hits = [core.OcrHit("8O", (879, 107, 100, 66), 1), core.OcrHit("/9O", (967, 169, 51, 29), 1)]
+    assert upgrade._parse_panel(hits, [50, 80, 90]) == (80, 90)
+    g.find.return_value = None
+    for text, rank in (("RANK 4", 4), ("RANK 4 升级", None), ("RANK 10", None), ("RANK 8", None)):
+        g.ocr.return_value = [core.OcrHit(text, (1164, 360, 63, 21), 1)]
+        assert upgrade.read_rank(g) == rank
+
+
+@pytest.mark.parametrize("marks, on_detail, want, backs", [
+    ([False, True, True], False, {"X": 2, "Y": 1}, 1),  # 管理页加载慢
+    ([True, False, True], False, {"X": 2, "Y": 1}, 1),  # 滑动后暂时没读到标记
+    ([True, False, False, False], False, {"X": 2}, 1),  # 保留第一屏的读数
+    ([True, False, False, False], True, {"X": 2}, 0),  # 已回到详情页
+    ([False, False, False], False, {}, 0),  # 从没确认过进入，不能盲按返回
+])
+def test_module_page_retry_and_cleanup(monkeypatch, marks, on_detail, want, backs):
+    from maapilot.crew import opmodules
+    g = Mock()
+    g.find.side_effect = [SimpleNamespace(center=(1195, 578)), object() if on_detail else None]
+    g.find_word.side_effect = marks
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    monkeypatch.setattr(opmodules, "_cards", Mock(side_effect=[{"X": 2}, {"Y": 1}]))
+    levels, shots = {}, []
+    opmodules._inspect(g, "泥岩", [{"typeName2": "X"}, {"typeName2": "Y"}], levels, shots)
+    assert len(shots) == marks.count(True) and levels == want
+    assert g.back.call_count == backs and g.swipe.call_count == int(bool(want))
+    assert g.wait.call_count == backs
+
+
+def test_module_page_return_timeout_does_not_discard_cards(monkeypatch):
+    from maapilot.crew import opmodules
+    g = Mock()
+    g.find.return_value = SimpleNamespace(center=(1195, 578))
+    g.wait.side_effect = TimeoutError()
+    monkeypatch.setattr(opmodules, "_cards", lambda *a: {"X": 3})
+    levels, shots = {}, []
+    opmodules._inspect(g, "泥岩", [{"typeName2": "X"}], levels, shots)
+    assert levels == {"X": 3} and len(shots) == 1
+    g.back.assert_called_once()
+    g.swipe.assert_not_called()
+
+
+def test_module_page_returns_after_ocr_exception():
+    from maapilot.crew import opmodules
+    g = Mock()
+    g.find.return_value = SimpleNamespace(center=(1195, 578))
+    g.ocr.side_effect = RuntimeError("OCR failed")
+    with pytest.raises(RuntimeError, match="OCR failed"):
+        opmodules._inspect(g, "泥岩", [{"typeName2": "X"}], {}, [])
+    g.back.assert_called_once()
+    g.swipe.assert_not_called()
+
+
+@pytest.mark.parametrize("symbol,kind", [("χ", "X"), ("γ", "Y"), ("α", "A"), ("δ", "D"), ("β", "B")])
+def test_module_symbols_agree_with_game_data(monkeypatch, symbol, kind):
+    from maapilot.crew import opmodules
+    from maapilot.knowledge import gamedata
+    from maapilot.tools import calc
+    entry = {"typeName1": "ABC", "typeName2": kind}
+    monkeypatch.setattr(gamedata, "modules_of", lambda name: [entry])
+    for label in (symbol, symbol.upper(), kind, kind.lower()):
+        assert opmodules.code("ABC-" + label) == "ABC" + kind
+        assert gamedata.find_module("干员", label) is entry
+        assert calc.parse_parts(f"模组{label} 2级")["module"] == {kind: 2}
+
+
+def test_equipped_a_requires_unique_type(monkeypatch):
+    import numpy as np
+
+    from maapilot.crew import opmodules
+    g = FakeGame()
+    g.ocr = lambda roi, img: [core.OcrHit("CCRA", (1080, 570, 50, 20), 1),
+                              core.OcrHit("STAGE3", (1160, 532, 80, 24), 1)]
+    img = np.zeros((720, 1280, 3), dtype=np.uint8)
+    entries = []
+    monkeypatch.setattr(opmodules.gamedata, "modules_of", lambda name: entries)
+    assert opmodules.read_equipped(g, img, "干员") is None
+    entries.append({"typeName1": "CCR", "typeName2": "A"})
+    assert opmodules.read_equipped(g, img, "干员") == {"type": "A", "level": 3}
+    entries.append({"typeName1": "CCR", "typeName2": "D"})
+    assert opmodules.read_equipped(g, img, "干员") is None
+
+
+def test_module_code_requires_matching_name_and_type():
+    from maapilot.crew import opmodules
+    entry = {"typeName1": "FGT", "typeName2": "X", "uniEquipName": "夜深人静"}
+    title = core.OcrHit("夜深人静", (1030, 170, 120, 20), 1)
+    assert opmodules._card_matches("FCTX", entry, 927, 219, [title])
+    assert not opmodules._card_matches("FCTY", entry, 927, 219, [title])
+    other = core.OcrHit("自由的代价", title.box, 1)
+    assert not opmodules._card_matches("FCTX", entry, 927, 219, [other])
+
+
+def test_module_symbol_ocr_requires_the_exact_prefix_and_title():
+    from maapilot.crew import opmodules
+    entry = {"typeName1": "ISW", "typeName2": "A", "uniEquipName": "菲亚梅塔特限证章"}
+    title = core.OcrHit(entry["uniEquipName"], (1010, 453, 196, 27), 1)
+    # 真机上 α 有时读成 O，或多带一个竖笔。裁剪后的截图反而能读对。
+    for label in ("ISW O", "ISW αl"):
+        assert opmodules._card_matches(opmodules.code(label), entry, 926, 510, [title])
+        assert not opmodules._card_matches(opmodules.code(label), entry, 926, 510, [])
+    for label in ("ISW", "ISWY", "ISWAB", "ISWOX", "1SWO"):
+        assert not opmodules._card_matches(label, entry, 926, 510, [title])
+
+
+def test_module_stage_requires_a_confirmed_button():
+    import numpy as np
+
+    from maapilot.crew.opmodules import _stage
+    img = np.full((720, 1280, 3), 48, dtype=np.uint8)
+    x, y = 877, 220
+    img[y-71:y-64, x+239:x+246] = 68
+    assert _stage(img, x, y, set()) is None  # 只有数字，没有升级标志
+    for dy in (36, 48):
+        img[y+dy-3:y+dy+4, x-3:x+4] = 205
+    assert _stage(img, x, y, set()) == 2
+    img[y-71:y-64, x+207:x+214] = 68
+    assert _stage(img, x, y, set()) is None  # 两个数字的特征同时出现
+    assert _stage(img, x, y, {"MAX", "解锁"}) is None
 
 
 def test_upgrade_partial_target_reads_current(capsys, monkeypatch):
