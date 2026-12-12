@@ -203,8 +203,11 @@ def modules_of(name: str) -> list[dict]:
     ue = _uniequip()
     if ue is None:
         raise ModuleDataUnavailable(f"{name}: module cost data unavailable (no data/uniequip_table.json; run `maapilot data sync`)")
-    c = character(name)
-    char_id = next(k for k, v in _character_table().items() if v is c)
+    # 同名装置（例如佩佩）也在 character_table 中，不能用它的 id 查模组。
+    op = operators().get(name)
+    if op is None:
+        raise UnknownNameError(name)
+    char_id = op["id"]
     eq = ue["equipDict"]
     return [eq[m] for m in ue.get("charEquip", {}).get(char_id, []) if m in eq and eq[m].get("itemCost")]
 
@@ -217,9 +220,20 @@ def _phase(v) -> int:
         return 2
 
 
+# uniequip_table 的类型字母 → 游戏中的希腊字母。查询和识图反向使用同一张表。
+MODULE_LABEL = {"X": "χ", "Y": "γ", "A": "α", "D": "Δ", "B": "β"}
+MODULE_LETTERS = str.maketrans({symbol.upper(): kind for kind, symbol in MODULE_LABEL.items()})
+
+
+def module_key(module: str) -> str:
+    """类型统一为表里的字母，模组全名和 id 原样保留。"""
+    key = module.strip().upper().translate(MODULE_LETTERS)
+    return key if key in MODULE_LABEL else module
+
+
 def find_module(name: str, module: str) -> dict:
-    """干员的一个模组条目（类型字母 X / Y / D / Δ … 或全名）；没有 → UnknownNameError。"""
-    key = str(module).strip().upper()
+    """按类型字母、希腊字母、全名或 id 找模组；没有 → UnknownNameError。"""
+    key = module_key(str(module))
     hit = next((m for m in modules_of(name) if (m.get("typeName2") or "").upper() == key
                 or m.get("uniEquipName") == module or m.get("uniEquipId") == module), None)
     if hit is None:

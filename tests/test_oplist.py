@@ -50,7 +50,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(oplist, "BACK_TIMEOUT", 0)
     monkeypatch.setattr(oplist.time, "sleep", lambda s: None)
     monkeypatch.setattr(oplist, "settle", lambda g: g.screencap())
-    monkeypatch.setattr(oplist, "_names_on_screen", lambda g, img=None: [hit()] if g.screen == "list" else [])
+    monkeypatch.setattr(oplist, "_names_on_screen", lambda g, img=None, **kw: [hit()] if g.screen == "list" else [])
     monkeypatch.setattr(oplist, "is_name", lambda text, name: text == name)
     monkeypatch.setattr(oplist, "on_operator_page", lambda g, img=None: g.screen == "page")
     monkeypatch.setattr(oplist, "page_is", lambda g, name, img=None: g.who)

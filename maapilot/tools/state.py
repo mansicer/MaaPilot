@@ -2,7 +2,7 @@
 
 - depot：MAA 仓库识别（Depot）→ private/state/depot.json `{at, items: {id: n}}`，并记下与上一份的差；
 - box：MAA 干员识别（OperBox）→ box.json `{at, operators: {名: {id, rarity, elite, level, potential}}}`；
-- op：进这名干员的干员页读精英化、等级、技能等级（MaaFramework，只读，不存快照）；专精、模组读不了；
+- op：进干员页读精英化、等级、技能等级；--full 另读专精和各类型模组（只读，记为现场练度）；
 - sanity：接了森空岛先从森空岛读（准、不碰模拟器）；没接或读不到才回首页 OCR 右上角（MaaFramework）
   → sanity.json `{at, current, max, source}`。首页大号数字的"1"OCR 认不好（真机读错过 130 → 29、114 → 4），
   当前值改为按字形单独认（`home_sanity`）；读数仍比上一份快照推出来的明显低时标 `suspect`。`maa fight` 结束时也会用日志里最后一次的理智顺手更新它（source: maa-log）。
@@ -422,8 +422,23 @@ def cmd_op(args):
     def body(g, pr):
         from maapilot.crew import upgrade as up
         pr.stage = "进干员页读练度"
-        cur = up.read_operator(g, args.name)
-        shot = g.save(f"state_op_{args.name}")
+        cur = up.read_operator(g, args.name, readonly=True)
+        details = {}
+        unread = ["专精", "模组"]
+        if getattr(args, "full", False) and cur["elite"] == 2:
+            from maapilot.crew import opmodules
+            mastery, module = up.read_details(g, args.name, info["skills"])
+            shot = g.save(f"state_op_{args.name}")
+            pr.stage = "核对已解锁模组"
+            modules, shots = opmodules.read_modules(g, args.name, module)
+            details = {"mastery": mastery, "equipped_module": module, "modules": modules,
+                       "module_shots": [rel(s) for s in shots]}
+            if mastery and None not in mastery:
+                unread.remove("专精")
+            if modules and all(m["level"] is not None for m in modules):
+                unread.remove("模组")
+        else:
+            shot = g.save(f"state_op_{args.name}")
         try:
             up.leave_list_unfiltered(g)
         except Exception:                                # noqa: BLE001 - 清筛选失败不影响读到的数
@@ -431,10 +446,12 @@ def cmd_op(args):
         if cur["elite"] is not None:                     # 现场读到的：森空岛滞后时补上（live_box）
             from maapilot.tools import live_box
             live_box.record(args.name, source="state op", elite=cur["elite"], level=cur["level"],
-                            skill_level=cur["skill"])
+                            skill_level=cur["skill"],
+                            mastery={i: m for i, m in enumerate(details.get("mastery", []), 1) if m is not None},
+                            modules={m["type"]: m["level"] for m in details.get("modules") or [] if m["level"] is not None})
         return {"name": args.name, "rarity": info.get("rarity"), "elite": cur["elite"], "level": cur["level"],
                 "skill_level": cur["skill"], "at": common.iso(), "shot": rel(shot),
-                "unread": ["专精", "模组"] + ([] if cur["level"] is not None else ["等级"])
+                **details, "unread": unread + ([] if cur["level"] is not None else ["等级"])
                 + ([] if cur["skill"] is not None or not info.get("skills") else ["技能等级"])}
 
     return run_shortcut("state op", {"operator": args.name}, f"state_op_error_{args.name}", body)
@@ -468,6 +485,7 @@ def register(sub) -> None:
     p.set_defaults(func=cmd_box, command="state box")
     p = gs.add_parser("op", help="进干员页读一名干员的精英化、等级、技能等级（只读，约一分钟）")
     p.add_argument("name", help="干员名")
+    p.add_argument("--full", action="store_true", help="精二干员额外读各技能专精、各类型模组的解锁情况和等级")
     p.set_defaults(func=cmd_op, command="state op")
     from maapilot.tools import skland_cmd
     skland_cmd.register_state(gs)

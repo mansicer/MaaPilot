@@ -584,14 +584,13 @@ def verify(object_text: str | None) -> dict:
             why.append("快照里没有模组")
             continue
         try:
-            from maapilot.knowledge import gamedata as g
-            mid = g.find_module(name, t).get("uniEquipId")
+            lv = calc.current_module_level(name, t, owned)
         except Exception:                                # noqa: BLE001 - 没有模组表、名字不对：这一项核对不了
             why.append(f"查不到模组{t}")
             continue
-        md = next((x for x in mods if x.get("id") == mid), None)
-        lv = int((md or {}).get("level") or 0)
-        if lv < n:
+        if lv is None:
+            why.append(f"模组{t}解锁情况或等级未知")
+        elif lv < n:
             miss(f"模组{t}", f"{n}级", f"{lv}级" if lv else "没解锁")
     out["short"], out["why"] = short, why
     out["verified"] = False if short else (None if why else True)

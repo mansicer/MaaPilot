@@ -359,6 +359,7 @@ maa 报成功（退出码 0）而输出里认不出程序要读的行时（`maa 
 
 查 MAA 作业站（`prts.maa.plus`）的作业，对照自己的干员练度（`private/state/box.json`）：**只摆事实**（缺谁、差多少），不判断打不打得过。不拿锁。
 森空岛来源的快照有技能等级、专精、模组；MAA 识别来源只有精英化、等级、潜能，读不出的项算"不知道"（`unknown`），不算差距。
+`find`、`show` 为清单内的干员补上现场练度（`live.json`），不核对当前装备和借来的助战。`--support-name` 指定的是名字，不保证借到的等级和专精。缺人时也要看 `unchecked`。
 
 | 命令 | 做什么 |
 |---|---|
@@ -387,14 +388,16 @@ maa 报成功（退出码 0）而输出里认不出程序要读的行时（`maa 
             "unknown_count": 0, "unchecked": [], "meets": false}]}
 ```
 
-- `required` 是作业的 `requirements`（MAA 作业协议：`skill_level` 1–7 是技能等级、8–10 是专精 1–3；`module` 1 χ、2 γ、3 α、4 Δ；`potentiality` 从 1 数）。
+- `required` 是作业的 `requirements`（`skill_level` 1–7 是技能等级、8–10 是专精 1–3；`module` 1 χ/X、2 γ/Y、3 α/A、4 Δ/D、5 β/B；`potentiality` 从 1 数）。
+- 指定模组就核对该类型是否已解锁；有 `module_level`（1–3）再核对最低等级。明确未解锁或等级不足列入 `gaps`，只读到其他类型或无法确认列入 `unknown`。
+  当前装备不影响判断；自有干员由 MAA 编队时选择模组。作业说明里另写的等级由 agent 对照，不从说明文字自动提取。
 - `gaps`：精英化与等级、技能、技能等级、专精、模组、潜能没到的项（中文）；没有这个干员是 `["没有这个干员"]`。技能按游戏数据的解锁条件对精英化（"技能3要精2才解锁，现在精1""没有技能3（这名干员只有 2 个技能）"；精英化要求已经不够时不重复说），作业没写练度要求也照样核对；没有游戏数据时看森空岛列出来的技能。
 - 召唤物、装置（沙地兽、安全起重机……；游戏数据里不是干员的名字，和干员重名的算干员）标 `"summon": true`，`have` 是 `null`，不算缺人、不核对；只有召唤物的可选位 `have` 也是 `null`。森空岛把没解锁的模组也列出来：有 `locked` 照它，没有就按"没精2 → 没有、等级 ≥2 或装着 → 有、其余不知道"推。
 - `box_source`：`skland`（森空岛，技能、专精、模组都有）或 `maa`（`state box` 的 MAA 识别，只有精英化、等级、潜能）；没有 `box.json` 时 `null`。
-- `groups` 是可选位（任选一名）：`best` 是有的里面差距最少的（一样少时挑读不到的项少、作业写了要求的；所以是"最好核对的"，不一定是练度最高的），`gaps` 是它的差距数，`unknown` 是它读不到的项。没有 `box.json` 时 `have`、`current`、`gap_count`、`all_owned`、`unknown_count`、`meets` 都是 `null`，`unchecked` 是 `[]`。
+- `groups` 是可选位（任选一名）：`best` 不重复使用固定干员或其他位置的人选，优先选差距少、读不到的项少、作业写了要求的。凑不齐时空出的位置列入 `missing_ops`。`gaps` 是推荐人选的差距数，`unknown` 是它读不到的项。没有 `box.json` 时 `have`、`current`、`gap_count`、`all_owned`、`unknown_count`、`meets` 都是 `null`，`unchecked` 是 `[]`。
 - **`gap_count` 是 0 不等于满足要求**，看 `meets`：`true` 是人都有、没有差距、也没有没核对到的；`false` 是缺人或有差距；`null` 是说不准，原因列在 `unchecked`（中文）：
   用到的干员里读不到的项（"遥：技能等级、专精读不到，没对照"，`unknown_count` 是项数；多半是没接森空岛）、作业没写练度要求的干员（"作业没写练度要求，只核对了有没有这名干员：…"；要求全写 0 也算没写）、作业里一个干员都没写的（"作业里没写干员，没法核对"，只写了召唤物的括号里列出来）。干员还没有作业要的那个技能时，算差距，不再说"专精读不到"。
-  读不到的项不能当成够：开打前先读出来（`state skland`；没接森空岛时技能等级用 `state op <干员>`，专精、模组看干员页），自己对着 `required` 比。
+  读不到的项不能当成够：开打前先读出来（`state skland`；没接森空岛用 `state op <干员> --full`，未读到的看截图），自己对着 `required` 比。
 - `rating`：评分人数不够时为 `null`。连不上作业站退出码 1（`network`）；没有这份作业退出码 2（`not_found`）；编号不是数字退出码 2（`bad_arguments`）；`strip` 读不出作业内容退出码 1（`bad_plan`）。
 
 ## skland —— 森空岛（非官方接口）
@@ -503,13 +506,17 @@ token 不出现在任何输出、日志、报错里；Claude Code 里 agent 读�
 |---|---|---|
 | `state depot` | MAA 仓库识别（Depot），自动从首页进仓库 | `private/state/depot.json` |
 | `state box` | MAA 干员识别（OperBox）：精英化、等级、稀有度、潜能 | `private/state/box.json` |
-| `state op <干员>` | 进这名干员的干员页读精英化、等级、技能等级（MaaFramework，只读，约一分钟；不改 `box.json`，记成现场练度，见「goals」）。专精、模组读不了（`unread` 列出没读到的）。点开后核对干员页上的名字，不是这位就按返回、报 `wrong_operator`（同 `op upgrade`） | `live.json` |
+| `state op <干员> [--full]` | 进干员页读精英化、等级、技能等级（只读，约一分钟；不改 `box.json`）。加 `--full` 时精二干员另读专精和各类型模组，必要时打开模组管理页查看，不切换、解锁或升级。点开后核对名字，不是这位就按返回、报 `wrong_operator`（同 `op upgrade`） | `live.json` |
 | `state skland [--op <名>…]` | 从森空岛读（**不碰模拟器、不拿锁**，要先接森空岛，见「skland」）：每名干员的精英化、等级、稀有度、潜能，**加上**技能等级、各技能专精、模组（等级、装没装）；顺手更新理智 | `box.json`（`source: "skland"`）、`sanity.json` |
 | `state sanity` | 接了森空岛就从森空岛读（准、几秒、**不碰模拟器、不拿锁**，`source: "skland"`）；没接或读不到（`skland_error`）才回首页 OCR 右上角的理智（大号的当前值 + 下面的"理智/上限"，`source: "ocr"`）。OCR 读数比上一份快照推出来的（6 分钟 1 点）少 20 以上时带 `suspect: true`、`estimate`（推算值）、`shot`（首页截图）和 `hint`：首页数字上压着图标，真机读错过（130 → 29、114 → 4）；用户自己打过关时读数低也正常，以截图为准 | `private/state/sanity.json` |
 | `state show [depot\|box\|sanity] [--item <名>…] [--op <名>…]` | 读快照，不碰模拟器；不写种类时给三样里有的 | — |
 
 每次读完覆盖快照，`state depot` 并在 `private/log/` 的命令记录里记下和上一份的差（`depot_change`）。`--item` / `--op` 只筛选输出。
-OperBox 读不到技能等级、专精、模组：接了森空岛就用 `state skland`（全都有）；没接时技能等级用 `state op <干员>` 读；专精、模组以用户说的或在游戏里看到的为准，写在目标的"分解与进展"里。
+OperBox 读不到技能等级、专精、模组：接了森空岛就用 `state skland`；没接用 `state op <干员> --full`。
+精二加 `--full` 时，`mastery` 按技能顺序列出专精（0–3，读不到为 null）。`modules` 按类型列出本次读数，例如
+`[{"type":"X","unlocked":true,"level":3},{"type":"Y","unlocked":false,"level":0}]`。0 表示明确未解锁；读不到为 null，缺项不等于没解锁。
+`equipped_module` 只说明当前装备（原始证章为 `{"type":"original","level":0}`），不缓存装备选择。读到的专精和模组等级记入现场练度，供作业核对、算材料和检查目标进度复用。
+`unread` 列出没读全的项；`shot` 是干员页，`module_shots` 是查看过的模组管理页截图。补读后可直接再查 `copilot show`，无需刷新干员清单。
 `state op` 做不成退出码 1（`shortcut_failed`，带 `stage`、`shot`）。
 识别失败退出码 1（`depot_failed` / `box_failed` / `sanity_failed`，后者 `data.shot` 是截图）。
 程序里 `maapilot.tools.state.read_depot()` / `read_box()` 是不拿锁的版本。
@@ -557,7 +564,7 @@ MAA 一般在活动开始后一两天的资源热更新里加上这期），能�
 读 `private/state/` 的快照做对照；快照的时间放在输出里（`depot_at`），太旧的由 agent 决定要不要先 `state depot`。
 
 `maapilot calc need "<对象>" [--from "<当前>"] [--goal <标题>] [--ignore-goals]`
-一个养成目标要多少：`<对象>` 的写法同[目标清单的"对象"行](#对象的写法)。当前练度取干员快照：精英化、等级都有；技能等级、专精、模组只有森空岛来源的快照（`state skland`）才有，
+一个养成目标要多少：`<对象>` 的写法同[目标清单的"对象"行](#对象的写法)。当前练度取干员快照和现场练度；技能等级、专精、模组可从森空岛快照或 `state op <干员> --full` 补上，
 `--from` 给的优先（如 `--from "技能 4级"`）；都没有就按最低算并在 `assumed` 里说明。
 
 默认还对照别的进行中目标（干员、材料目标；按优先级）还要用的材料：干员目标从快照里的当前练度算起，材料目标按写的数量；
@@ -634,8 +641,9 @@ MAA 一般在活动开始后一两天的资源热更新里加上这期），能�
 **现场练度**（`private/state/live.json`，`maapilot/tools/live_box.py`）：森空岛的练度会滞后（10-14 实测：专精练完 15 分钟后还是旧的，
 几小时后才更新；社区有一天不更新的报告），而刚做完培养时最要用练度。所以我们的命令在游戏里读到 / 做成的练度记下来：
 `op progress` 成功的项（专精只有 `AlreadySatisfied` 是现场读到的当前等级；开练的只说明至少到了前一级）、`op upgrade` 做完核对读到的、`state op`。
-读干员快照的地方（`goals remove` 的核对、`calc need`、目标占用的材料、目标排序）都按项取快照和现场练度里高的（练度只会涨；精英化与等级连起来比），
-用到了现场读数的干员带 `live: {at, source, parts}`。快照追上来的条目下次记录时清掉；记下一天后、更晚的快照还比它低的不再采用，
+作业预检、`goals remove` 的核对、`calc need`、目标占用的材料和目标排序按项取快照和现场练度里高的（精英化与等级连起来比，模组按干员和类型分别记）。
+用到了现场读数的干员带 `live: {at, source, parts}`。快照追上来的条目下次记录时清掉；新快照缺字段不是冲突，MAA 清单没有专精、模组时仍可跨会话复用。
+每项从上次确认该读数时单独计时。超过一天后，更晚的快照明确比它低的那一项不再采用，
 `doctor --brief` 的 `live_suspects` 列出来（可能读错了）。`state show box` 和 `box.json` 本身仍是快照原样。
 
 ```json
@@ -1291,7 +1299,7 @@ goals-done.md 同样格式，每段多一行 `- 结束：2026-10-05 完成，遥
 | `干员 <名> → <L>级`（当前精英阶段内升级） | `干员 香草 → 40级` |
 | `干员 <名> → 技能 <N>级`（通用技能等级 1–7） | `干员 遥 → 技能 7级` |
 | `干员 <名> → 技能<K> 专<M>` | `干员 能天使 → 技能3 专3` |
-| `干员 <名> → 模组<类型> <N>级`（类型是模组代号的字母，如 X、Y、Δ） | `干员 泥岩 → 模组X 3级` |
+| `干员 <名> → 模组<类型> <N>级`（χ/X、γ/Y、α/A、Δ/D、β/B 均可，不分大小写） | `干员 泥岩 → 模组X 3级` |
 | 同一干员多个目标用 `，` 连 | `干员 遥 → 精2 60级，技能 7级，技能3 专3` |
 | `材料 <名> × <N>` | `材料 聚酸酯组 × 10` |
 | `关卡 <编号>`（三星通关） | `关卡 12-17` |
@@ -1304,7 +1312,7 @@ goals-done.md 同样格式，每段多一行 `- 结束：2026-10-05 完成，遥
 
 `depot.json`：`{"at": iso, "items": {"<id>": count}}`；`box.json`：`{"at": iso, "operators": {"<名>": {"id", "rarity", "elite", "level", "potential"}}}`；
 `sanity.json`：`{"at": iso, "current": n, "max": n}`；
-`live.json`：`{"operators": {"<名>": {"elite", "level", "skill_level", "mastery": {"<技能>": 专几}, "at", "source"}}}`（只有读到的项，都是下界）。
+`live.json`：`{"operators": {"<名>": {"elite", "level", "skill_level", "mastery": {"<技能>": 专几}, "modules": {"<类型>": 等级}, "at", "source", "readings": {"<项>": {"at", "source"}}}}}`（练度是下界，旧记录没有 `readings` 时用干员的时间和来源）。
 `overlays.jsonl`：导航时关掉的活动签到页 / 月签到，一行一个 `{"at", "name", "run_id"}`（`run_id` 是 `daily run` 的运行编号，别的命令为 `null`；见「input」）。
 
 ### log/

@@ -7,11 +7,11 @@
   还被 MAA 拒绝时才用）。
 
 技能要精几解锁、哪些名字是召唤物 / 装置（不是干员，不核对）来自游戏数据的 character_table。
-练度来自 private/state/box.json：森空岛来源有技能等级、专精、模组；MAA 识别来源只有精英化、等级、潜能，读不到的项算"不知道"，不算差距。
+练度来自 private/state/box.json，已有的干员用 live_box 补上现场读数。读不到的项算"不知道"，不算差距。
 只列事实（缺谁、差多少），不判断"打不打得过"。"差距 0"不等于满足要求：没核对到的（读不到的项、作业没写要求的干员）列在
 `unchecked`，`meets` 只有人都有、没有差距、也没有没核对到的才是 true。
 
-作业里 requirements 的写法（MAA 作业协议）：skill_level 1–7 是技能等级，8–10 是专精 1–3；module 1 χ、2 γ、3 α、4 Δ，0 / -1 不要求；
+作业里 requirements 的写法（MAA 作业协议）：skill_level 1–7 是技能等级，8–10 是专精 1–3；module 1 χ、2 γ、3 α、4 Δ、5 β，0 / -1 不要求；
 potentiality 从 1 数。联网走 `http_get_json`，测试里换成假的。契约见 docs/cli.md「copilot」。
 """
 from __future__ import annotations
@@ -23,15 +23,15 @@ import urllib.request
 
 from maapilot import paths
 from maapilot.cliutil import BAD_REQUEST, FAILED, CliError
-from maapilot.tools import common
+from maapilot.knowledge.gamedata import MODULE_LABEL
+from maapilot.tools import common, live_box
 
 API = "https://prts.maa.plus"
 USER_AGENT = "maapilot-copilot"
 TIMEOUT_S = 20
 PAGE_SIZE = 20                                             # 作业站一页几份
 MAX_STAGES = 5                                             # 一个词对得上很多关时，最多查几关
-MODULE_TYPES = {1: "X", 2: "Y", 3: "A", 4: "D"}            # requirements.module → uniequip_table 的 typeName2
-MODULE_LABEL = {"X": "χ", "Y": "γ", "A": "α", "D": "Δ"}
+MODULE_TYPES = {1: "X", 2: "Y", 3: "A", 4: "D", 5: "B"}   # requirements.module → uniequip_table 的 typeName2
 
 
 # --- 联网（测试里换掉） ----------------------------------------------------------------------
@@ -95,7 +95,14 @@ def load_box() -> dict | None:
     """box.json 的 operators（名 → 练度）；没有 → None。"""
     d = common.read_json(paths.STATE / "box.json")
     ops = (d or {}).get("operators") if isinstance(d, dict) else None
-    return ops if isinstance(ops, dict) else None
+    if not isinstance(ops, dict):
+        return None
+    merged = live_box.overlay(ops, d.get("at"))
+    for name, original in ops.items():
+        if original.get("skills") is None and merged[name].get("skills"):
+            merged[name]["partial_skills"] = True
+    # 单人记录不是持有清单，不能靠它补出整名干员。
+    return {name: merged[name] for name in ops}
 
 
 def _module_types() -> dict:
@@ -125,16 +132,30 @@ def _roster() -> dict | None:
     return {"ops": ops, "others": others - set(ops)}
 
 
-def _module_unlocked(m: dict, op: dict) -> bool | None:
-    """森空岛把没解锁的模组也列出来（等级 1），只能推断：有 locked 字段就照它；没精2 → 没有；
-    等级 ≥2 或正装着 → 有；精2、等级 1、没装着 → 不知道。"""
-    if isinstance(m.get("locked"), bool):
-        return not m["locked"]
-    if (op.get("elite") or 0) < 2:
-        return False
-    if (m.get("level") or 0) >= 2 or m.get("equipped"):
-        return True
-    return None
+def _check_module(req: dict, cur: dict) -> tuple[str | None, str | None]:
+    """返回（差距，未核对项）。只有指定类型的解锁情况和等级有意义，编队时可以换装备。"""
+    number = int(req.get("module") or 0)
+    if number <= 0:
+        return None, None
+    if number not in MODULE_TYPES:
+        return None, f"模组类型{number}"
+    kind = MODULE_LABEL[MODULE_TYPES[number]]
+    label = f"{kind}模组"
+    matches = [m for m in cur.get("modules") or [] if m["type"] == kind]
+    owned = [m for m in matches if m["unlocked"] is True]
+    if not owned:
+        if (cur.get("elite") is not None and cur["elite"] < 2
+                or matches and all(m["unlocked"] is False for m in matches)):
+            return f"要{label}，现在没有", None
+        return None, label
+    need = int(req.get("module_level") or 0)
+    if need > 1:
+        levels = [m["level"] for m in owned if m.get("level") in (1, 2, 3)]
+        if max(levels, default=0) < need:
+            if len(levels) != len(owned):
+                return None, f"{label}等级"
+            return f"要{label} {need}级，现在 {max(levels)}级", None
+    return None, None
 
 
 def current(op: dict | None, skill: int | None, mtypes: dict) -> dict | None:
@@ -148,10 +169,10 @@ def current(op: dict | None, skill: int | None, mtypes: dict) -> dict | None:
         mastery = None if s is None else s.get("mastery")
     mods = op.get("modules")
     modules = None
-    if isinstance(mods, list) and (mtypes or not mods):
-        modules = [{"type": MODULE_LABEL.get(mtypes.get(m.get("id")), mtypes.get(m.get("id"))),
-                    "level": m.get("level"), "unlocked": _module_unlocked(m, op)}
-                   for m in mods if mtypes.get(m.get("id"))]
+    if isinstance(mods, list):
+        modules = [{"type": MODULE_LABEL.get(kind, kind), "level": m.get("level"),
+                    "unlocked": live_box.module_unlocked(m, op.get("elite"))}
+                   for m in mods if (kind := m.get("type") or mtypes.get(m.get("id")))]
     return {"elite": op.get("elite"), "level": op.get("level"), "potential": op.get("potential"),
             "skill_level": op.get("skill_level"), "mastery": mastery, "modules": modules}
 
@@ -169,7 +190,8 @@ def skill_locked(skill: int | None, op: dict | None, unlock: list[int] | None) -
         if ce is not None:
             return (f"技能{skill}要精{need}才解锁，现在精{ce}", need) if ce < need else None
     skills = op.get("skills")
-    if isinstance(skills, list) and not any(x.get("index") == skill for x in skills):
+    if (isinstance(skills, list) and not op.get("partial_skills")
+            and not any(x.get("index") == skill for x in skills)):
         return f"现在还没有技能{skill}", None
     return None
 
@@ -183,7 +205,7 @@ def gaps(req: dict, skill: int | None, op: dict | None, cur: dict | None, mtypes
     out = []
     e, lv = int(req.get("elite") or 0), int(req.get("level") or 0)
     ce, cl = cur.get("elite"), cur.get("level")
-    if (e or lv) and ce is not None and ((ce, cl or 0) < (e, lv) if lv else ce < e):
+    if ce is not None and (ce < e or (ce == e and cl is not None and cl < lv)):
         need = f"精{e} {lv}级" if lv else f"精{e}"
         out.append(f"要{need}，现在精{ce} {cl}级" if cl is not None else f"要{need}，现在精{ce}")
     sl = int(req.get("skill_level") or 0)
@@ -191,7 +213,7 @@ def gaps(req: dict, skill: int | None, op: dict | None, cur: dict | None, mtypes
     locked = skill_locked(skill, op, unlock)
     if locked and not (out and locked[1] is not None and e >= locked[1]):   # 精英化不够时上面已经说了
         out.append(locked[0])
-    if sl >= 8 and skill:
+    if sl >= 8:  # 不写技能编号时专精没法核对，不能当成要求基础技能 8–10 级
         want = sl - 7
         if csl is not None and csl < 7:
             out.append(f"要技能等级 7，现在 {csl}")
@@ -200,13 +222,9 @@ def gaps(req: dict, skill: int | None, op: dict | None, cur: dict | None, mtypes
             out.append(f"要技能{skill} 专{want}，现在专{m}")
     elif sl and csl is not None and csl < sl:
         out.append(f"要技能等级 {sl}，现在 {csl}")
-    mt = MODULE_TYPES.get(int(req.get("module") or 0))
-    mods = cur.get("modules")
-    if mt and mods is not None and mtypes:
-        label = MODULE_LABEL[mt]
-        states = [x.get("unlocked") for x in mods if x.get("type") == label]
-        if True not in states and None not in states:
-            out.append(f"要{label}模组，现在没有")
+    gap, _ = _check_module(req, cur)
+    if gap:
+        out.append(gap)
     pot, cp = int(req.get("potentiality") or 0), cur.get("potential")
     if pot > 1 and cp is not None and cp < pot:
         out.append(f"要潜能 {pot}，现在 {cp}")
@@ -243,18 +261,22 @@ def unknowns(req: dict, cur: dict | None, mtypes: dict, op: dict | None = None, 
     if cur is None or not req:
         return []
     out = []
+    e, lv = int(req.get("elite") or 0), int(req.get("level") or 0)
+    if (e or lv) and cur.get("elite") is None:
+        out.append("精英化")
+    if lv and cur.get("elite") in (None, e) and cur.get("level") is None:
+        out.append("等级")
+    if int(req.get("potentiality") or 0) > 1 and cur.get("potential") is None:
+        out.append("潜能")
     sl = int(req.get("skill_level") or 0)
     if sl and cur.get("skill_level") is None:
         out.append("技能等级")
     lacks_skill = skill_locked(skill, op, unlock) is not None
     if sl >= 8 and cur.get("mastery") is None and not lacks_skill:   # 还没有这个技能：差距里已经说了
         out.append("专精")
-    mt = MODULE_TYPES.get(int(req.get("module") or 0))
-    if mt:
-        mods = cur.get("modules")
-        states = [x.get("unlocked") for x in mods or [] if x.get("type") == MODULE_LABEL[mt]]
-        if mods is None or not mtypes or (None in states and True not in states):
-            out.append(f"{MODULE_LABEL[mt]}模组")
+    _, unknown = _check_module(req, cur)
+    if unknown:
+        out.append(unknown)
     return out
 
 
@@ -270,23 +292,52 @@ def _empty(p: dict) -> bool:
     return not _real(p["opers"]) and not any(_real(g["opers"]) for g in p["groups"])
 
 
+def _group_choices(opers: list[dict], groups: list[dict]) -> dict[int, dict]:
+    """可选位不能共用干员。先尝试全部达标的编队，再放宽到未核对、有差距的人选。"""
+    fixed = {o["name"] for o in opers if o["have"]}
+
+    def priority(o):
+        return len(o["gaps"]), len(o["unknown"]), not has_requirements(o["required"])
+
+    choices = [sorted((o for o in g["opers"] if o["have"] and o["name"] not in fixed), key=priority)
+               for g in groups]
+    assigned: dict[str, int] = {}
+    picked: dict[int, dict] = {}
+
+    def place(i, seen, limit):
+        for o in choices[i]:
+            name = o["name"]
+            if name in seen or priority(o) > limit:
+                continue
+            seen.add(name)
+            # 优先人选已占用时，尝试为占用它的位置另找人。
+            if name not in assigned or place(assigned[name], seen, limit):
+                assigned[name] = i
+                picked[i] = o
+                return True
+        return False
+
+    for limit in sorted({priority(o) for candidates in choices for o in candidates}):
+        for i in range(len(groups)):
+            if i not in picked:
+                place(i, set(), limit)
+    return picked
+
+
 def annotate(plan: dict, box: dict | None, mtypes: dict | None = None, roster=_UNSET) -> dict:
     """作业站的一条作业 → 输出的样子（干员逐个标注、可选位、缺谁、差距数）。"""
     mtypes = _module_types() if mtypes is None else mtypes
     roster = _roster() if roster is _UNSET else roster
     c = content(plan)
     opers = [annotate_oper(o, box, mtypes, roster) for o in c.get("opers") or []]
-    groups = []
-    for g in c.get("groups") or []:
-        gops = [annotate_oper(o, box, mtypes, roster) for o in g.get("opers") or []]
-        owned = [o for o in gops if o["have"]]
-        # 差距一样时挑读不到的少、作业写了要求的：能核对的人在前
-        best = min(owned, key=lambda o: (len(o["gaps"]), len(o["unknown"]), not has_requirements(o["required"])),
-                   default=None)
-        groups.append({"name": g.get("name"), "opers": gops,
-                       "have": None if box is None or not _real(gops) else bool(owned),
-                       "best": best and best["name"], "gaps": len(best["gaps"]) if best else None,
-                       "unknown": best["unknown"] if best else []})
+    groups = [{"name": g.get("name"), "opers": [annotate_oper(o, box, mtypes, roster) for o in g.get("opers") or []]}
+              for g in c.get("groups") or []]
+    picked = _group_choices(opers, groups)
+    for i, g in enumerate(groups):
+        best = picked.get(i)
+        g.update(have=None if box is None or not _real(g["opers"]) else bool(best),
+                 best=best and best["name"], gaps=len(best["gaps"]) if best else None,
+                 unknown=best["unknown"] if best else [])
     missing = [o["name"] for o in opers if o["have"] is False]
     missing += [f"{g['name']}（任选：{'/'.join(o['name'] for o in g['opers'])}）" for g in groups if g["have"] is False]
     if box is None:
@@ -296,7 +347,7 @@ def annotate(plan: dict, box: dict | None, mtypes: dict | None = None, roster=_U
         all_owned = not missing
         # 用到的人：固定干员里有的，加每个可选位里挑出来的那名
         used = [o for o in opers if o["have"]]
-        used += [next(o for o in g["opers"] if o["name"] == g["best"]) for g in groups if g["best"]]
+        used += [picked[i] for i in range(len(groups)) if i in picked]
         unknown_count = sum(len(o["unknown"]) for o in used)
         unchecked = [f"{o['name']}：{'、'.join(o['unknown'])}读不到，没对照" for o in used if o["unknown"]]
         bare = [o["name"] for o in used if not has_requirements(o["required"])]
