@@ -143,12 +143,32 @@ def test_invisible_operator_details_are_unknown(game):
     assert not g.actions
 
 
+def test_below_rank_seven_has_no_mastery(game):
+    from maapilot.crew import upgrade
+    g = show(game, "op_rank2_no_mastery")
+    rank = upgrade.read_rank(g, readonly=True)
+    assert rank == 2
+    assert upgrade.read_details(g, "蓝毒", 2, rank)[0] == [0, 0]
+    assert not g.actions
+
+
+def test_five_star_first_promotion_cap(game, monkeypatch):
+    from maapilot.crew import upgrade
+    g = show(game, "op_70_cap70")
+    monkeypatch.setattr(upgrade.time, "sleep", lambda _: None)
+    level, cap = upgrade.read_panel(g, [50, 70, 80], readonly=True)
+    assert cap == 70
+    # v3 can read only "O" for the big number. Keep the confirmed phase even then.
+    assert level == 70 or (OCR_GEN == "v3" and level is None)
+    assert not g.actions
+
+
 def test_max_level_missing_cap():
     from maapilot.crew import upgrade
     from maapilot.crew.core import OcrHit
     # Live OCR dropped /90; the saved JPEG instead drops MAX with v3.
     hits = [OcrHit("90", (877, 104, 102, 71), 0.999), OcrHit("MAX", (1188, 136, 44, 18), 1.0)]
-    assert upgrade._parse_panel(hits, [50, 80, 90], readonly=True) == (90, 90)
+    assert upgrade._parse_panel(hits, [50, 80, 90], readonly=True) == (90, None)
     assert upgrade._parse_panel(hits, [50, 80, 90])[1] is None
     assert upgrade._parse_panel([h for h in hits if h.text != "MAX"], [50, 80, 90], readonly=True)[1] is None
 

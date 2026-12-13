@@ -514,7 +514,10 @@ token 不出现在任何输出、日志、报错里；Claude Code 里 agent 读�
 
 每次读完覆盖快照，`state depot` 并在 `private/log/` 的命令记录里记下和上一份的差（`depot_change`）。`--item` / `--op` 只筛选输出。
 OperBox 读不到技能等级、专精、模组：接了森空岛就用 `state skland`；没接用 `state op <干员> --full`。
-精二加 `--full` 时，`mastery` 按技能顺序列出专精（0–3，读不到为 null）。`modules` 按类型列出本次读数，例如
+`state op` 读不到等级上限时，仅在连续两帧都读到经验条 MAX 和该干员的最高等级时才据此判断精英阶段。
+推断未能确认时，`elite` 和 `level` 为 null，`unread` 列出精英化和等级，不更新现场练度，需查看 `shot` 核对。
+精二加 `--full` 时，`mastery` 按技能顺序列出专精（0–3，读不到为 null）。技能等级明确为 1–6 且没有读到已专精的徽记时，各技能专精记为 0。
+`modules` 按类型列出本次读数，例如
 `[{"type":"X","unlocked":true,"level":3},{"type":"Y","unlocked":false,"level":0}]`。0 表示明确未解锁；读不到为 null，缺项不等于没解锁。
 `equipped_module` 只说明当前装备（原始证章为 `{"type":"original","level":0}`），不缓存装备选择。读到的专精和模组等级记入现场练度，供作业核对、算材料和检查目标进度复用。
 `unread` 列出没读全的项。加 `--full` 时精二以前不列专精、模组；精二干员的数据表明确没有模组时返回 `modules: []`，不算漏读。缺表且未读到时仍是 null。

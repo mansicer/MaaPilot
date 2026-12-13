@@ -75,10 +75,14 @@ def _big_level(h) -> bool:
             and BIG_LEVEL_CY[0] <= cy <= BIG_LEVEL_CY[1])
 
 
+def _shows_max(hits) -> bool:
+    # MAX on the EXP bar, not a label elsewhere on the page.
+    return any(h.text.replace(" ", "") == "MAX" and h.box[0] > 1150 and h.box[1] < 160 for h in hits)
+
+
 def _parse_panel(hits, maxes=None, *, readonly=False) -> tuple[int | None, int | None]:
     cur = mx = None
     cur_h = 0
-    at_max = False
     for h in hits:
         t = h.text.replace(" ", "").replace("O", "0")
         if 160 <= h.box[1] <= 200 and h.box[0] > 960 and mx is None:
@@ -91,11 +95,7 @@ def _parse_panel(hits, maxes=None, *, readonly=False) -> tuple[int | None, int |
             if readonly and len(t) == 1 and h.box[2] >= BIG_LEVEL_TWO_DIGIT_W:  # v3 can drop a digit
                 continue
             cur, cur_h = _num(t), h.box[3]
-        if t == "MAX" and h.box[0] > 1150 and h.box[1] < 160:  # EXP bar shows MAX at phase cap
-            at_max = True
-    if readonly and at_max and mx is None and maxes and cur == max(maxes):
-        mx = cur
-    if at_max and mx is not None:
+    if mx is not None and _shows_max(hits):
         cur = mx                                  # the big yellow number OCRs badly (55 -> 65)
     if readonly and cur is not None and (cur < 1 or (mx is not None and cur > mx)):
         cur = None
@@ -112,7 +112,7 @@ def _panel_hits(g: Game):
             break
         if i < TOAST_WAITS - 1:
             time.sleep(1)
-    return img, hits
+    return img, hits, i > 0
 
 
 def _confirmed_cap(g: Game, img, hits, maxes) -> int | None:
@@ -129,18 +129,23 @@ def _confirmed_cap(g: Game, img, hits, maxes) -> int | None:
     return None
 
 
-def read_panel(g: Game, maxes: list[int] | None = None, confirm: bool = False, *, readonly=False) -> tuple[int | None, int]:
+def read_panel(g: Game, maxes: list[int] | None = None, confirm: bool = False, *, readonly=False) -> tuple[int | None, int | None]:
     """Return (current level, max level of the current phase) from the operator page.
     maxes: the operator's phase caps; a max-level reading outside them counts as unread.
     confirm: the same (level, cap) must be read twice in a row (after a level-up / promotion).
     The current level is None when the big number cannot be read (a lone "1" often OCRs as nothing).
-    At most PANEL_TRIES reads (+1 with confirm); no phase cap after that -> UpgradeError."""
+    A read-only MAX inference needs two consecutive frames. An unconfirmed guess returns (None, None).
+    At most PANEL_TRIES reads (+1 with confirm); otherwise no phase cap -> UpgradeError."""
     mx = None
     last = None
+    saw_guess = False
     tries = PANEL_TRIES + (1 if confirm else 0)
     for i in range(tries):
-        img, hits = _panel_hits(g)
+        img, hits, skipped_toast = _panel_hits(g)
+        if readonly and skipped_toast:
+            last = None
         cur, m = _parse_panel(hits, maxes, readonly=readonly)
+        guess = None
         if not any(w in h.text for h in hits for w in TOAST_WORDS):
             if m is None and maxes and cur is not None:
                 checked = _confirmed_cap(g, img, hits, maxes)
@@ -150,11 +155,22 @@ def read_panel(g: Game, maxes: list[int] | None = None, confirm: bool = False, *
                 # The dial may contain only /90 and the full panel only MAX. Use one frame.
                 dial = g.ocr(LEVEL_BADGE_ROI, img)
                 level, cap = _parse_panel(dial, maxes, readonly=True)
-                if cap is not None and m in (None, cap) and (cur is None or level in (None, cur)):
+                at_max = _shows_max(hits)
+                if cap is not None and m in (None, cap) and (cur is None or level in (None, cur) or at_max):
                     cur, m = _parse_panel(hits + dial, maxes, readonly=True)
+                elif cap is None and m is not None and cur is None and level == m:
+                    # The full panel saw /70, only the dial saw the matching big 70.
+                    guess = level
+                elif cap is None and m is None and mx is None and maxes and cur == max(maxes) and at_max:
+                    saw_guess = True
+                    if level in (None, cur):
+                        guess = cur
+        # Only an observed cap may survive a failed confirmation. Two ROIs on one frame count once.
         mx = m if m is not None else mx
+        if guess is not None:
+            cur = m = guess
         if cur is not None and m is not None:
-            if not confirm or (cur, m) == last:
+            if (not confirm and guess is None) or (cur, m) == last:
                 return cur, m
             last = (cur, m)
         else:
@@ -162,6 +178,8 @@ def read_panel(g: Game, maxes: list[int] | None = None, confirm: bool = False, *
         if i < tries - 1:
             time.sleep(1)
     if mx is None:
+        if saw_guess:
+            return None, None
         g.save("panel_fail")
         raise UpgradeError("cannot read level panel")
     return None, mx
@@ -445,10 +463,13 @@ def _read_mastery(img, x: int, y: int) -> int | None:
     return sum(int(d >= MASTERY_LIT_MIN) for d in dots)
 
 
-def read_details(g: Game, name: str, skills: int) -> tuple[list[int | None], dict | None]:
+def read_details(g: Game, name: str, skills: int, rank: int | None = None) -> tuple[list[int | None], dict | None]:
     """Read mastery and the equipped module from the same operator-page frame."""
     img = g.screencap()
     mastery = [_read_mastery(img, x, y) for x, y in MASTERY_TOP[:skills]]
+    # Rank 1–6 hides the badges. Never override a visible mastery with a contradictory rank.
+    if rank is not None and 1 <= rank < 7 and not any(mastery):
+        mastery = [0] * skills
     try:
         return mastery, opmodules.read_equipped(g, img, name)
     except Exception as e:
@@ -459,12 +480,13 @@ def read_details(g: Game, name: str, skills: int) -> tuple[list[int | None], dic
 def read_operator(g: Game, name: str, *, readonly: bool = False) -> dict:
     """Read-only: open `name`'s operator page and read {name, elite, level, skill}; taps nothing that consumes.
     level is None when the big number cannot be read, skill None when the rank cannot be read (or no skills).
-    Only state op may use the extra OCR fallbacks. Upgrade planning and verification stay strict."""
+    Only state op may use the extra OCR fallbacks and report elite None on an unconfirmed inference.
+    Upgrade planning and verification stay strict."""
     info = _open_operator_page(g, name)
     maxes = info["max_levels"]
     cur, mx = read_panel(g, maxes, readonly=readonly)
     skill = read_rank(g, readonly=readonly) if info["skills"] > 0 else None
-    return {"name": name, "elite": maxes.index(mx), "level": cur, "skill": skill}
+    return {"name": name, "elite": maxes.index(mx) if mx is not None else None, "level": cur, "skill": skill}
 
 
 LEVEL_REREADS = 2

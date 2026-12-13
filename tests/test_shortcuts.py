@@ -102,9 +102,11 @@ def test_only_state_op_accepts_inferred_cap(capsys, monkeypatch):
     info = {"max_levels": [50, 80, 90], "skills": 3}
     monkeypatch.setattr(_common, "check_operator", lambda name: info)
     monkeypatch.setattr(upgrade, "_open_operator_page", lambda g, name: info)
-    monkeypatch.setattr(upgrade, "_panel_hits", lambda g: (None, [
-        core.OcrHit("90", (877, 104, 102, 71), 1), core.OcrHit("MAX", (1188, 136, 44, 18), 1)]))
-    monkeypatch.setattr(upgrade, "PANEL_TRIES", 1)
+    frames = Mock(side_effect=object)
+    monkeypatch.setattr(FakeGame, "screencap", frames, raising=False)
+    monkeypatch.setattr(FakeGame, "ocr", lambda g, roi, img: [
+        core.OcrHit("90", (877, 104, 102, 71), 1), core.OcrHit("MAX", (1188, 136, 44, 18), 1)], raising=False)
+    monkeypatch.setattr("time.sleep", lambda _: None)
     monkeypatch.setattr(upgrade, "read_rank", lambda g, **kw: 7)
     monkeypatch.setattr(upgrade, "read_details", lambda *a: ([0, 3, None], None))
     monkeypatch.setattr(upgrade.opmodules, "read_modules", lambda *a: (None, []))
@@ -112,10 +114,79 @@ def test_only_state_op_accepts_inferred_cap(capsys, monkeypatch):
     monkeypatch.setattr(upgrade, "upgrade_one", lambda *a: pytest.fail("不能使用推断的等级开始培养"))
     code, out = run(capsys, "state", "op", "遥", "--full")
     assert code == 0 and out["data"]["level"] == 90
+    assert frames.call_count == 2
     assert out["data"]["unread"] == ["专精", "模组"]
     assert live_box.load()["遥"]["mastery"] == {"1": 0, "2": 3}
     assert run(capsys, "op", "upgrade", "遥", "--skill", "7")[0] == 1
     assert op._verify_upgrade(FakeGame(), "遥", 2, 90, 7, Exception()) is None
+
+
+@pytest.mark.parametrize("frames, expected", [
+    (["80", "70", "80"], None),      # 精一 70 被错认成 80；不连续的两次不算
+    (["80", None, "80"], None),
+    (["80", "80-no-max", "80"], None),
+    (["80", "80-dial-70", "80"], None),
+    (["80", "toast", "80", None], None),
+    (["80", "/70"], (1, 70)),       # 后一帧明确读到上限
+    (["70", "80", "80"], (2, 80)),
+    (["/70"], (1, 70)),              # 直接读到上限不用等第二帧
+])
+def test_state_op_inferred_phase_needs_consecutive_frames(capsys, monkeypatch, frames, expected):
+    from maapilot.flows import _common
+    from maapilot.tools import live_box
+    info = {"max_levels": [50, 70, 80], "skills": 2}
+    monkeypatch.setattr(_common, "check_operator", lambda name: info)
+    monkeypatch.setattr(upgrade, "_open_operator_page", lambda g, name: info)
+    monkeypatch.setattr(upgrade, "read_rank", lambda *a, **kw: 7)
+    monkeypatch.setattr(upgrade, "read_details", lambda *a: pytest.fail("精英化未知时不应读取专精和模组"))
+    monkeypatch.setattr(upgrade, "leave_list_unfiltered", lambda g: None)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    capture = Mock(side_effect=frames)
+    monkeypatch.setattr(FakeGame, "screencap", capture, raising=False)
+
+    def ocr(g, roi, img):
+        if img is None:
+            return []
+        if img == "toast":
+            return [core.OcrHit("等级提升", (910, 100, 80, 42), 1)]
+        if img == "80-dial-70" and roi == upgrade.LEVEL_BADGE_ROI:
+            return [core.OcrHit("70", (877, 104, 102, 71), 1)]
+        if img.startswith("/"):
+            hit = core.OcrHit(img, (967, 169, 50, 28), 1)
+        else:
+            hit = core.OcrHit(img[:2], (877, 104, 102, 71), 1)
+        # 同一帧换区域再识别一遍，仍只能算一次。
+        if roi != upgrade.PANEL_ROI or img.endswith("no-max"):
+            return [hit]
+        return [hit, core.OcrHit("MAX", (1188, 136, 44, 18), 1)]
+
+    monkeypatch.setattr(FakeGame, "ocr", ocr, raising=False)
+    live_box.record("拉普兰德", source="state op", elite=1, level=70)
+    before = live_box.load()
+    flags = ["--full"] if expected is None else []
+    code, out = run(capsys, "state", "op", "拉普兰德", *flags)
+    assert code == 0 and capture.call_count == len(frames)
+    data = out["data"]
+    if expected is None:
+        assert data["elite"] is None and data["level"] is None
+        assert {"精英化", "等级"} <= set(data["unread"]) and data["shot"]
+        assert data["skill_level"] == 7 and live_box.load() == before
+    else:
+        assert (data["elite"], data["level"]) == expected
+
+
+@pytest.mark.parametrize("levels,want", [(["70", "70"], 70), (["70", "80", "70"], None)])
+def test_readonly_level_and_cap_from_separate_regions(monkeypatch, levels, want):
+    # 拉普兰德：主区域看清 /70，小区域才看清等级。不能把 170 当成上限。
+    g = FakeGame()
+    g.screencap = Mock(side_effect=levels)
+    g.ocr = lambda roi, img: (
+        [core.OcrHit("(70)", (877, 105, 103, 71), .85), core.OcrHit("/70", (971, 170, 46, 27), .89)]
+        if roi == upgrade.PANEL_ROI else
+        [core.OcrHit(img, (878, 105, 103, 72), 1), core.OcrHit("170", (969, 169, 48, 28), .85)])
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    assert upgrade.read_panel(g, [50, 70, 80], readonly=True) == (want, 70)
+    assert g.screencap.call_count == len(levels)
 
 
 @pytest.mark.parametrize("elite, flags", [(2, ()), (1, ()), (1, ("--full",)), (0, ("--full",))])
@@ -190,6 +261,29 @@ def full_op(monkeypatch):
     monkeypatch.setattr(upgrade.opmodules, "read_equipped", Mock(return_value=None))
     monkeypatch.setattr(upgrade, "leave_list_unfiltered", Mock())
     return g
+
+
+@pytest.mark.parametrize("rank, badges, expected", [
+    (1, [None, None], [0, 0]),
+    (6, [None, None], [0, 0]),
+    (7, [None, None], [None, None]),
+    (None, [None, None], [None, None]),
+    (2, [3, None], [3, None]),  # 等级和徽记矛盾时，不用等级推断。
+])
+def test_full_op_mastery_before_rank_seven(capsys, monkeypatch, full_op, rank, badges, expected):
+    from maapilot.flows import _common
+    from maapilot.tools import live_box
+    monkeypatch.setattr(_common, "check_operator", lambda name: {"skills": 2})
+    upgrade.read_operator.return_value = {"elite": 2, "level": 1, "skill": rank}
+    upgrade._read_mastery.side_effect = badges
+    modules = [{"type": "Y", "level": 0, "unlocked": False}]
+    monkeypatch.setattr(upgrade.opmodules, "read_modules", lambda *a: (modules, []))
+    code, out = run(capsys, "state", "op", "蓝毒", "--full")
+    data = out["data"]
+    assert code == 0 and data["modules"] == modules
+    assert data["mastery"] == expected and ("专精" in data["unread"]) == (None in expected)
+    assert live_box.load()["蓝毒"].get("mastery", {}) == {
+        str(i): m for i, m in enumerate(expected, 1) if m is not None}
 
 
 @pytest.mark.parametrize("stage", ["details", "modules"])

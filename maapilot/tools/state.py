@@ -414,7 +414,7 @@ def cmd_sanity(args):
     return out
 
 
-def _op_details(g, pr, name: str, skills: int) -> tuple[dict, list[str]]:
+def _op_details(g, pr, name: str, skills: int, rank: int | None) -> tuple[dict, list[str]]:
     """基础练度已读到。附加识别失败时保留确认过的部分，不掩盖设备和文件错误。"""
     from maapilot.crew import opmodules, upgrade
     from maapilot.flows._common import rel
@@ -424,7 +424,7 @@ def _op_details(g, pr, name: str, skills: int) -> tuple[dict, list[str]]:
     details = {}
     try:
         try:
-            mastery, module = upgrade.read_details(g, name, skills)
+            mastery, module = upgrade.read_details(g, name, skills, rank)
         finally:
             details["shot"] = rel(g.save(f"state_op_{name}"))
         pr.stage = "核对已解锁模组"
@@ -457,7 +457,7 @@ def cmd_op(args):
         full = getattr(args, "full", False)
         try:
             if full and cur["elite"] == 2:
-                details, unread = _op_details(g, pr, args.name, info["skills"])
+                details, unread = _op_details(g, pr, args.name, info["skills"], cur["skill"])
             else:
                 details = {"shot": rel(g.save(f"state_op_{args.name}"))}
                 unread = [] if full and cur["elite"] in (0, 1) else ["专精", "模组"]
@@ -471,7 +471,8 @@ def cmd_op(args):
                             modules={m["type"]: m["level"] for m in details.get("modules") or [] if m["level"] is not None})
         return {"name": args.name, "rarity": info.get("rarity"), "elite": cur["elite"], "level": cur["level"],
                 "skill_level": cur["skill"], "at": common.iso(),
-                **details, "unread": unread + ([] if cur["level"] is not None else ["等级"])
+                **details, "unread": unread + ([] if cur["elite"] is not None else ["精英化"])
+                + ([] if cur["level"] is not None else ["等级"])
                 + ([] if cur["skill"] is not None or not info.get("skills") else ["技能等级"])}
 
     return run_shortcut("state op", {"operator": args.name}, f"state_op_error_{args.name}", body)
