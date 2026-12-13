@@ -123,6 +123,11 @@
 - 12-12（同上）：「游戏画面」四种排法都在 DSH 网页版里看过：高（面板在画面下面）、宽而矮（面板在画面右边）、都不够（画面缩小、下面留 160 像素给面板）、
   太小（只有画面，要处理的事在画面右上角一个红色标签里）。DSH 窗口变窄时会把左栏收成浮层，标签的尺寸跟着变，量尺寸要等布局稳定。
   提示条、目标进度用一份临时的 `MAAPILOT_PRIVATE`（造了一次停在基建的日常）配 `monitor --demo` 看的，没动真的 private/。
+- 12-14（同上）：推送在 DSH 网页版里是通的（经插件的代理）：打开标签后 `/api/state`、`/api/panels` 各只请求一次，之后靠 `/api/events`。
+  测试时停掉后端，插件几秒内就把它重新拉起来、画面接上，「留着最后一帧」那个状态一闪而过，现场看不清：这类状态用
+  `tests/test_dsh_e2e.py`（假的 DSH 外壳 + Playwright）看，真实 DSH 里只看视频和代理。
+  `plugin status dsh` 不再靠 `dsh --dump-config`：按 DSH 的合并规则读配置文件核对，桌面版那份也核对得了；
+  用真实的 web、desktop 配置的副本和 dump-config 逐条对过，226 条一致。
 - 待实测（桌面版）：
   - 桌面版的真实对话里 `/maapilot-setup` 能不能直接用；
   - PowerShell 里 `.venv\Scripts\maapilot.exe` 能直接跑、中文输出不乱码；

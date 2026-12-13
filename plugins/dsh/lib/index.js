@@ -2,7 +2,7 @@
 // /maapilot/api/* 反向代理到本机 MaaPilot 的数据服务（maapilot monitor，默认 http://127.0.0.1:8790，只出数据、没有网页）；
 // 面板由插件的网页端自己画。/maapilot/_dsh/schedules、/maapilot/_dsh/backend 由插件自己回。
 // 配了 launch 时，数据服务没在跑就由插件按需启动（并发请求只启动一次；插件卸载时只关掉自己启动的那个）。
-// 不转发 DSH 的 Cookie / Authorization；响应边收边发（视频流不缓冲）。
+// 不转发 DSH 的 Cookie / Authorization；响应边收边发（视频流、推送 /api/events 都不缓冲，浏览器断开就断开上游）。
 import http from 'node:http'
 import https from 'node:https'
 import { spawn } from 'node:child_process'
@@ -213,6 +213,11 @@ export function apply(ctx, config) {
       out['x-accel-buffering'] = 'no'
       res.writeHead(up.statusCode || 502, out)
       if (typeof res.flushHeaders === 'function') res.flushHeaders()
+      // 推送（text/event-stream）：一条消息很小，别攒着等凑够一包再发。连接一直开着：下面的超时只管收到响应头之前，
+      // 之后靠上游每 15 秒一行的保活
+      if (String(up.headers['content-type'] || '').startsWith('text/event-stream')) {
+        try { res.socket?.setNoDelay?.(true) } catch { /* 套接字已经没了 */ }
+      }
       up.on('data', (chunk) => {
         if (!res.write(chunk)) { up.pause(); res.once('drain', () => up.resume()) }
       })

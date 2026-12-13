@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -181,13 +181,14 @@ def test_sources_sanity_and_annihilation(now):
 
 def test_sources_goals(now):
     assert panels.resolve("goal", "遥 精2") is None
-    _goals(datetime.now().astimezone() + timedelta(days=3, hours=2))
+    game = timezone(timedelta(hours=8))                                   # 目标的期限按游戏时间（UTC+8）写
+    _goals(datetime.now(game) + timedelta(days=3, hours=2))
     assert panels.resolve("goal", "遥 精2").startswith("进行中，剩 3")
     assert panels.resolve("goal", "遥").startswith("进行中")              # 唯一的前缀
     assert panels.resolve("goal-note", "遥 精2") == "还差聚合剂 4，等加工站"
     assert panels.resolve("goal", "重岳 专三") == "已完成"
     assert panels.resolve("goal", "没有这个") is None
-    _goals(datetime.now().astimezone() - timedelta(hours=1))
+    _goals(datetime.now(game) - timedelta(hours=1))
     assert panels.resolve("goal", "遥 精2") == "已到期"
 
 

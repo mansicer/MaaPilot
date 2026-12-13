@@ -1198,7 +1198,9 @@ Codex 看 `$CODEX_HOME/config.toml` 的 `[projects."<路径>"] trust_level`（�
 打开标签时由插件按需启动（带 `--idle-exit 600`），所以 agent 一般不用跑它。只读：不点、不改任何东西，不拿锁。
 
 - `GET /api/state`：正在用模拟器的命令、日常、进行中的目标（带按快照算的进度：完成度、还差哪几项、材料还差几种）、最近的命令、画面来源，
-  和要用户处理的事 `alerts`（对账停机、日常停下交回、日常没收尾、项目文件夹权限被改；面板最上面的提示条）（JSON）。
+  和面板最上面的提示条 `alerts`（要处理的事：对账停机、日常停下交回、日常没收尾、项目文件夹权限被改；该知道的事：3 天内到期的目标、
+  还没跟用户说的官方消息和新版本）（JSON）。目标进度里快照读不到的项（例如专精）列在 `unknown`，面板写「还没读到」：在游戏里读一次该干员的练度就有了。
+- `GET /api/events`：推送（Server-Sent Events）：`state`、`panels` 两种事件，内容同上下两条；连上时各发一次，之后变了才发。
 - `GET /api/panels`：面板的数据：内置的理智与剿灭、官方活动（没有数据的是 `null`），加上 `panel add` 建的面板，每行的值已经排好版（取不到是 `null`，面板上显示「暂无数据」）。
   面板显示哪些、什么顺序、收起没有，记在用户浏览器里，这里不管。
 - `GET /api/screen.jpg`：最新一帧截图；`GET /api/stream`：实时视频流（H.264），开不了时 503，面板退回截图。
@@ -1241,11 +1243,16 @@ DSH 侧栏「游戏画面」下面的面板，除了内置的（日常、进行�
 `cordis.patch.yml` 里一段 `id: maapilot` 写后端的启动命令（这个文件夹的 Python 跑 `maapilot monitor --idle-exit 600`）。路径都按跑命令的 MaaPilot 文件夹来定。
 改之前每个文件备份成 `<文件>.bak-<时间>-maapilot`，只动 MaaPilot 这几处；重复跑结果一样。不重启 DSH。改 DSH 的配置，跑之前先问用户。
 
+核对不跑 DSH，照 DSH 合并配置的办法读文件算一遍（桌面版的配置也能核对）：`cordis.yml` 上依次叠每个 bundle 包自己的补丁、配置的 `cordis.patch.yml`、DSH 文件夹的 `cordis.patch.yml`，
+看合并后是不是恰好一条 `id: maapilot`、带启动设置、没被停用；`cordis.patch.yml` 里是不是恰好一条顶层的 `maapilot`（不在 `insert:` 下面）、没被 DSH 跳过（`name` 对不上、插件包没加载）、
+没被后面的层盖掉；启动目录是这个文件夹，目标地址和后端启动的端口对得上。DSH 自带的 bundle 包从命令行版 DSH（PATH 上的 `dsh`）里读，读不到的列在 `unread`（只是没法查它们有没有同名条目，不算问题）。
+核对不了的：DSH 启动时用 `--patch` 另加的层、`!!js` 表达式算出来的值、插件包因为 DSH 版本不合（`engines.dsh`）被跳过。
+
 | 命令 | 说明 |
 |---|---|
-| `plugin install dsh [--profile <名字>] [--port P] [--home <DSH 文件夹>] [--no-check]` | 装进所有带界面的配置（没有界面的 headless 跳过；`--profile` 可写多次）。装完用 `dsh --profile <名字> --dump-config` 核对只有一条带启动设置的 `maapilot`（桌面版的配置只有桌面版读得了，不核对）。`data`：`{profiles: [{profile, changed, check}], restart, root, lines}`；`restart` 是要重启 DSH 的配置 |
+| `plugin install dsh [--profile <名字>] [--port P] [--home <DSH 文件夹>] [--no-check]` | 装进所有带界面的配置（没有界面的 headless 跳过；`--profile` 可写多次）。装完按上面的办法核对；`dsh --profile <名字> --dump-config` 跑得了的配置再用它对一遍只有一条带启动设置的 `maapilot`（桌面版的配置它不给读，只按文件核对）。`--no-check` 不核对。`data`：`{profiles: [{profile, changed, check, checked, unread}], restart, root, lines}`；`check` 是哪里不对（`null`：没问题），`checked` 是怎么核对的（`"dump+files"` / `"files"`，`--no-check` 时 `null`）；`restart` 是要重启 DSH 的配置 |
 | `plugin remove dsh [--profile <名字>] [--home …]` | 从配置里删掉这三处（默认所有配置；不动 `plugins/dsh` 本身）。`data`：`{profiles, restart, lines}` |
-| `plugin status dsh [--home …]` | 每个配置装了没有、插件和后端是不是指向这个文件夹：`data.profiles[]`：`{profile, ui, installed, ok, problems, cwd}` |
+| `plugin status dsh [--home …]` | 每个配置装了没有、插件和后端是不是指向这个文件夹，并按上面的办法核对合并后的配置（只读文件，不跑 DSH）：`data.profiles[]`：`{profile, ui, installed, ok, problems, cwd, unread}` |
 ## private/ 文件
 
 `private/` 不入库，由程序和 setup 创建。`MAAPILOT_PRIVATE` 环境变量可以指到别处（测试用）。

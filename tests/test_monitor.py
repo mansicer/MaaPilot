@@ -119,7 +119,7 @@ def test_server_routes_and_token(private, tmp_path):
         screen.tick()
         code, ctype, body = _get(base + "/")              # 不出网页了：只回一段说明
         assert code == 200 and ctype.startswith("application/json")
-        assert json.loads(body) == {"service": "maapilot-monitor", "api": ["api/state", "api/panels", "api/screen.jpg", "api/stream"]}
+        assert json.loads(body) == {"service": "maapilot-monitor", "api": ["api/state", "api/panels", "api/events", "api/screen.jpg", "api/stream"]}
         assert _get(base + "/index.html")[0] == 404
         code, ctype, body = _get(base + "/api/state")
         assert code == 200 and json.loads(body)["screen"]["source"] == "demo"
@@ -304,13 +304,16 @@ def test_stream_restart_only_when_running():
 
 # --- 要用户处理的事（提示条）、目标进度 ---------------------------------------------------------------------------------
 
-def _alerts_env(monkeypatch, *, stop=None, open_=None, running=None, low=None):
-    from maapilot.flows import daily
+def _alerts_env(monkeypatch, *, stop=None, open_=None, running=None, low=None, goals_=(), news=None, update=None):
+    from maapilot.flows import daily, goals
     from maapilot.tools import doctor, guard
     monkeypatch.setattr(guard, "stopped", lambda: stop)
     monkeypatch.setattr(daily, "open_brief", lambda: open_)
     monkeypatch.setattr(daily, "running", lambda: running)
     monkeypatch.setattr(doctor, "low_integrity_brief", lambda: low)
+    monkeypatch.setattr(goals, "active_goals", lambda: list(goals_))
+    monkeypatch.setattr(doctor, "news_brief", lambda: news)
+    monkeypatch.setattr(doctor, "update_brief", lambda: update)
 
 
 def test_alerts_nothing_to_do(private, monkeypatch):
@@ -359,6 +362,16 @@ def test_goal_progress_operator(monkeypatch):
                                                     "current": {"elite": 2, "level": 80}})
     p = monitor._goal_progress("干员 遥 → 技能3 专3")
     assert p["done"] is None and p["total"] is None                 # 快照里没有专精：不说完成度，不当成 0
+    assert p["unknown"] == "技能3专精"
+    # 没到精2（或技能没到 7 级）时专精、模组一定是 0：不用读也知道
+    monkeypatch.setattr(goals, "verify", lambda o: {"box_at": "t", "why": ["快照里没有技能3的专精"], "short": [],
+                                                    "current": {"elite": 0, "level": 1}})
+    p = monitor._goal_progress("干员 遥 → 技能3 专3")
+    assert (p["done"], p["total"], p["unknown"]) == (0, 3, None)
+    assert p["gap"] == "技能3专精 专0→专3"
+    monkeypatch.setattr(goals, "verify", lambda o: {"box_at": "t", "why": [], "short": [],
+                                                    "current": {"elite": 2, "level": 30, "skill_level": 4}})
+    assert monitor._goal_progress("干员 遥 → 技能3 专3")["done"] == 0
     monkeypatch.setattr(goals, "verify", lambda o: {"why": ["还没有干员识别的快照"], "short": [], "current": {}})
     assert monitor._goal_progress("干员 遥 → 技能3 专3") is None
     assert monitor._goal_progress("活动 星星不愿入睡") is None
@@ -373,7 +386,8 @@ def test_goal_progress_material(private, monkeypatch):
     assert monitor._goal_progress("材料 聚合剂 × 10") is None           # 没有仓库快照
     paths.STATE.mkdir(parents=True)
     (paths.STATE / "depot.json").write_text(json.dumps({"at": "t", "items": {"30115": 4}}), encoding="utf-8")
-    assert monitor._goal_progress("材料 聚合剂 × 10") == {"done": 4, "total": 10, "gap": "聚合剂 4/10", "materials_short": 1}
+    assert monitor._goal_progress("材料 聚合剂 × 10") == {
+        "done": 4, "total": 10, "gap": "聚合剂 4/10", "materials_short": 1, "unknown": None}
 
 
 def test_goal_progress_is_cached_until_snapshots_change(private, monkeypatch):
@@ -387,3 +401,50 @@ def test_goal_progress_is_cached_until_snapshots_change(private, monkeypatch):
     (paths.STATE / "box.json").write_text("{}", encoding="utf-8")
     monitor.goal_progress("干员 遥 → 精2")
     assert len(calls) == 2
+
+
+def test_alerts_things_worth_knowing(private, monkeypatch):
+    _alerts_env(monkeypatch, stop={"x": 1}, news={"due": ["a"]}, update={"due": ["maapilot"]},
+                goals_=[{"title": "换完商店", "days_left": 2.6}, {"title": "今天的", "days_left": 0.4},
+                        {"title": "还早", "days_left": 9}, {"title": "没期限", "days_left": None}])
+    got = monitor.alerts()
+    assert [(a["kind"], a["level"]) for a in got] == [("guard", "warn"), ("goal_due", "info"), ("goal_due", "info"),
+                                                      ("news", "info"), ("update", "info")]
+    assert [a["text"] for a in got[1:3]] == ["目标「换完商店」还剩 2 天", "目标「今天的」今天到期"]
+    _alerts_env(monkeypatch, news={"due": []}, update={"due": [], "lost": True})
+    assert monitor.alerts() == []
+
+
+def test_events_push_state_and_panels_then_only_changes(private, tmp_path, monkeypatch):
+    _alerts_env(monkeypatch)
+    monkeypatch.setattr(monitor, "EVENTS_STATE_EVERY", 0.05)
+    monkeypatch.setattr(monitor, "EVENTS_PANELS_EVERY", 0.05)
+    monkeypatch.setattr(monitor, "EVENTS_PING_EVERY", 0.2)
+    httpd, base = _serve(monitor.Screen(tmp_path), None)
+    try:
+        r = urllib.request.urlopen(base + "/api/events", timeout=5)
+        assert r.headers.get("Content-Type").startswith("text/event-stream")
+
+        def event():
+            name, data = None, None
+            while True:
+                line = r.readline().decode("utf-8").rstrip("\n")
+                if line.startswith("event: "):
+                    name = line[7:]
+                elif line.startswith("data: "):
+                    data = json.loads(line[6:])
+                elif not line and name:
+                    return name, data
+        first = [event(), event()]
+        assert [n for n, _ in first] == ["state", "panels"]
+        assert first[0][1]["alerts"] == [] and "builtin" in first[1][1]
+        assert event()[0] == "ping"                                 # 没变化：只有保活，不重发
+        _alerts_env(monkeypatch, stop={"x": 1})
+        name, data = event()
+        while name == "ping":
+            name, data = event()
+        assert name == "state" and data["alerts"][0]["kind"] == "guard"
+        httpd.closing = True                                        # 看板要停：推送自己收
+        assert r.read() is not None
+    finally:
+        httpd.shutdown()

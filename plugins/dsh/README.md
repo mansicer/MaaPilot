@@ -21,8 +21,12 @@ inside DSH's right sidebar.
   endpoints above. Its buttons put a sentence into the Session's composer (draft only, never sent).
   Where the panels go depends on the tab's size (`layoutMode`): under a full-width screen when the tab is tall, beside a
   full-height screen when it is wide, under a shrunk screen otherwise, and not at all when the tab is too small (then only
-  the alerts show, as a chip on the screen). Panel data comes from `/api/state` (every 2 s) and `/api/panels` (every 15 s),
-  only while the page is visible and panels are shown. Each panel folds (click its title; folded shows one summary line), reorders by
+  the alerts to act on show, as a chip on the screen). Data is pushed over `/api/events` (an `EventSource`) while the page is
+  visible; when that address is missing or breaks (an older backend, a proxy that cuts it, 45 s of silence) the panel
+  polls `/api/state` (every 2 s) and `/api/panels` (every 15 s, only while panels are shown) and tries the push again
+  30 s later. When the emulator or the backend goes away after a real picture arrived, that picture stays, dimmed, with
+  「画面停在 HH:MM」 and the usual message over it. Under `@media (pointer:coarse)` (phones) grips, menus and buttons grow
+  to about 36 px and menus stay inside the screen. Each panel folds (click its title; folded shows one summary line), reorders by
   dragging its grip (pointer events, so mouse and touch; the others slide aside while dragging, the box auto-scrolls near
   its edges), and has a ⋯ menu (上移 / 下移 / 移除); "＋ 添加面板" adds a built-in or custom panel back. Which panels, their order and folding are
   per device, in `localStorage["dsh-maapilot.layout.v1"]` = `{order: [ids], collapsed: {id: true}, removed: ["custom:<id>"]}`
@@ -32,12 +36,17 @@ inside DSH's right sidebar.
 
 ## Backend details (`maapilot monitor`)
 
+- `GET /api/events`: Server-Sent Events. `event: state` / `event: panels` carry the same JSON as the two addresses below:
+  once on connect, then only when it changed (`now` is not compared); `event: ping` every 15 s otherwise.
 - `GET /api/state`: `{now, version, running, daily:{running, open, last}, goals, alerts, commands, screen:{source, at, detail, stream}}`.
-  `goals[].progress`: `null | {done, total, gap, materials_short}` from the operator / depot snapshots (cached until they
+  `goals[].progress`: `null | {done, total, gap, materials_short, unknown}` from the operator / depot snapshots (cached until they
   change): `done/total` counts steps (each promotion, the level, each skill level, mastery and module level; items for a
   material goal), both null when the snapshot lacks a targeted part (unknown, not zero); `gap` is what is still missing;
-  `materials_short` the number of item kinds the depot lacks (0: covered; null: can't tell). `alerts`: `[{kind, text, ask}]`
-  (`guard`, `handoff`, `daily_open`, `low_integrity`), shown as a bar above the panels (a chip on the screen when there
+  `materials_short` the number of item kinds the depot lacks (0: covered; null: can't tell). `unknown` names parts the snapshot
+  does not hold and the game's rules do not settle (mastery and modules need elite 2, mastery also skill level 7: below
+  that they are 0 without reading). `alerts`: `[{kind, level, text, ask}]`
+  (`level: "warn"`: `guard`, `handoff`, `daily_open`, `low_integrity`; `level: "info"`: `goal_due` within 3 days,
+  `news`, `update` not yet told to the user), shown as a bar above the panels (a chip on the screen when there
   is no room for panels); clicking one drafts `ask`.
   `running` is the holder of the emulator lock (`since` = when it took the lock); `commands` are the newest entries of
   `private/log/`; `screen.source` is `live` / `file` (last screenshot file, emulator unreachable) / `demo` / `none`.
@@ -112,10 +121,26 @@ What the command does, if you need to do it yourself: either `dsh plugin add <pa
    ```
 
    Write the row at the top level (not under `insert:`; inserting the same id again is a different thing).
-   Check with `dsh --profile <name> --dump-config` that there is one `id: maapilot` row carrying `launch`, then restart DSH.
+   Check with `maapilot plugin status dsh` (it composes the config files the way DSH does, so it also works for the
+   desktop app's profile) or `dsh --profile <name> --dump-config` that there is one `id: maapilot` row carrying `launch`,
+   then restart DSH.
 
 ## Tests
 
-`node --test test/` (or `npm test` here; `tests/test_dsh_client.py` runs it with the Python suite) checks the pure helpers
-of `lib/client.js` (layout, schedules, summaries, goal lines), loaded the way DSH loads it, through `exports.__test`.
-Rendering and dragging are checked by hand in a DSH (`docs/harness-dev.md`).
+`node --test test/*.test.mjs` (or `npm test` here; `tests/test_dsh_client.py` runs it with the Python suite) checks the
+pure helpers of `lib/client.js` (layout, schedules, summaries, goal lines), loaded the way DSH loads it, through
+`exports.__test`.
+
+`tests/test_dsh_e2e.py` drives the real tab in a browser (Playwright; skipped when it is not installed): `test/e2e/` holds
+a fake DSH shell (`index.html`: a module loader and the few host services the tab uses, with DSH's own React read from the
+installed DSH) and a fake server (`fake_dsh.py`: the `/maapilot/api/*` answers, changed by the tests; also runnable by
+hand to look at the tab). It covers the four layouts, alerts, goal bars, folding, adding / removing, dragging, the push
+and its fallback, the kept last picture and a phone. Run it without touching the project's environment:
+
+```
+uv run --no-project --with playwright==1.66.0 --with pytest --with-editable . python -m pytest -q tests/test_dsh_e2e.py
+```
+
+It uses the machine's Edge or Chrome, else Playwright's chromium; `MAAPILOT_E2E_HEADED=1` shows the window,
+`MAAPILOT_E2E_REACT_DIR` points at DSH's React when it is not found. A real DSH is still the place to check the video
+and the plugin's own proxy (`docs/harness-dev.md`).

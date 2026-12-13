@@ -38,6 +38,10 @@ from maapilot.oscompat import WINDOWS
 
 DEFAULT_PORT = 8790
 JOURNAL_ROWS = 60
+GOAL_SOON_DAYS = 3                        # 目标离期限这么几天以内 → 提示条里提一句
+EVENTS_STATE_EVERY = 1.0                  # 推送（/api/events）：多久看一次 state 变了没有
+EVENTS_PANELS_EVERY = 5.0                 # ……panels 变了没有
+EVENTS_PING_EVERY = 15.0                  # 没变化时多久发一行保活
 FRAME_INTERVAL = 1.0                      # 每秒截一张
 RECONNECT_AFTER = 10.0                    # 连不上模拟器时，隔这么久再试
 STREAM_WRITE_TIMEOUT = 10.0               # 视频流写给浏览器：这么久写不出去（对方不读也不关）就放掉这路流
@@ -107,7 +111,7 @@ class Screen:
             return
         shot = latest_shot()
         if shot is not None:
-            self._set(_encode_file(shot), "file", shot.name)
+            self._set(_encode_file(shot), "file", shot.name, at=datetime.fromtimestamp(shot.stat().st_mtime))
         else:
             self._set(None, "none", self.detail)
 
@@ -135,11 +139,12 @@ class Screen:
             self.detail = f"截图失败：{e}"
             return None
 
-    def _set(self, frame: bytes | None, source: str, detail: str | None) -> None:
+    def _set(self, frame: bytes | None, source: str, detail: str | None, at: datetime | None = None) -> None:
+        """at：这张图是什么时候的（旧截图文件：文件的时间）；不给就是现在。"""
         with self._lock:
             if frame is not None:
                 self.frame = frame
-                self.at = datetime.now().astimezone().isoformat(timespec="seconds")
+                self.at = (at or datetime.now()).astimezone().isoformat(timespec="seconds")
             self.source = source
             self.detail = detail
 
@@ -286,8 +291,9 @@ def _progress_key(object_text: str | None) -> tuple:
 
 
 def goal_progress(object_text: str | None) -> dict | None:
-    """{done, total, gap, materials_short}：done/total 是按阶段数的完成度（精英化、技能等级、每级专精、每级模组各算一步；
-    材料目标按件数），gap 是还没到的几项（"技能3专精 专1→专3"），materials_short 是还差几种材料（0：仓库够了；None：算不了）。
+    """{done, total, gap, materials_short, unknown}：done/total 是按阶段数的完成度（精英化、技能等级、每级专精、每级模组各算一步；
+    材料目标按件数），gap 是还没到的几项（"技能3专精 专1→专3"），materials_short 是还差几种材料（0：仓库够了；None：算不了），
+    unknown 是快照里读不到的项（"技能3专精"；有它时 done/total 是 None）。
     关卡、活动这类没法按快照算的 → None。"""
     key = _progress_key(object_text)
     if key in _PROGRESS_CACHE:
@@ -315,7 +321,7 @@ def _goal_progress(object_text: str | None) -> dict | None:
         short = [x for x in v.get("short") or []]
         return {"done": min(have, obj["count"]), "total": obj["count"],
                 "gap": None if have >= obj["count"] else f"{obj['item']} {have}/{obj['count']}",
-                "materials_short": len(short) if v.get("verified") is not None else None}
+                "materials_short": len(short) if v.get("verified") is not None else None, "unknown": None}
     if obj["kind"] != "干员" or not v.get("box_at") or not v.get("current"):
         return None
     tgt, cur = obj["target"], v["current"]
@@ -336,17 +342,28 @@ def _goal_progress(object_text: str | None) -> dict | None:
         else:
             done += min(int(cur["skill_level"]), int(tgt["skill_level"]))
     skills = cur.get("skills") or []
+    unknown: list[str] = []                              # 快照里读不到、按游戏规则也定不下来的项
+    inferred: list[dict] = []                            # 快照里读不到、按游戏规则定得下来（还是 0）的项
+    # 专精和模组都要精2，专精还要技能 7 级：没到的话一定是 0，不用读也知道。
+    locked = (cur.get("elite") is not None and int(cur["elite"]) < 2)
+    no_mastery = locked or (cur.get("skill_level") is not None and int(cur["skill_level"]) < 7)
     for k, m in (tgt.get("mastery") or {}).items():
         sk = next((x for x in skills if x.get("index") == k), None) or {}
         total += int(m)
-        if sk.get("mastery") is None:
-            known = False
-        else:
+        if sk.get("mastery") is not None:
             done += min(int(sk["mastery"]), int(m))
+        elif no_mastery:
+            inferred.append({"part": f"技能{k}专精", "target": f"专{int(m)}", "current": "专0"})
+        else:
+            known = False
+            unknown.append(f"技能{k}专精")
     for t, n in (tgt.get("module") or {}).items():
         total += int(n)
+        if locked:
+            continue
         if any(f"模组{t}" in w or "没有模组" in w for w in v.get("why") or []):
             known = False
+            unknown.append(f"模组{t}")
             continue
         hit = next((x for x in v.get("short") or [] if x.get("part") == f"模组{t}"), None)
         done += int(n) if hit is None else int(re.sub(r"\D", "", hit.get("current") or "") or 0)
@@ -356,13 +373,18 @@ def _goal_progress(object_text: str | None) -> dict | None:
     except Exception:                                   # noqa: BLE001 - 没有仓库快照、游戏数据：材料这一项不说
         pass
     ok = known and total > 0
+    short = list(v.get("short") or [])
+    short += [x for x in inferred if all(y.get("part") != x["part"] for y in short)]
     return {"done": round(done, 2) if ok else None, "total": total if ok else None,
-            "gap": goals._short_text(v.get("short") or []) or None, "materials_short": short_kinds}
+            "gap": goals._short_text(short) or None, "materials_short": short_kinds,
+            "unknown": "、".join(unknown) or None}
 
 
 def alerts() -> list[dict]:
-    """要用户处理的事（面板最上面的提示条）：{kind, text, ask}。text 是给玩家看的一句话，ask 是点了填进输入框的话。"""
-    out = []
+    """面板最上面的提示条：{kind, level, text, ask}。text 是给玩家看的一句话，ask 是点了填进输入框的话。
+    level "warn"：要用户处理的事（对账停机、日常停下 / 没收尾、文件夹权限）；"info"：该知道的事（快到期的目标、
+    还没说过的官方消息和新版本）。warn 在前。"""
+    out: list[dict] = []
     from maapilot.tools import guard
     stop = _safe(guard.stopped)
     if stop:
@@ -382,6 +404,21 @@ def alerts() -> list[dict]:
     if li:
         out.append({"kind": "low_integrity", "text": "项目文件夹的权限被改过，游戏里的任务都会失败",
                     "ask": "MaaPilot 说项目文件夹的权限被改过、任务都会失败，怎么修？"})
+    for a in out:
+        a["level"] = "warn"
+    from maapilot.flows import goals
+    for g in _safe(goals.active_goals, []) or []:
+        left = g.get("days_left")
+        if isinstance(left, (int, float)) and 0 <= left <= GOAL_SOON_DAYS:
+            when = "今天到期" if left < 1 else f"还剩 {int(left)} 天"
+            out.append({"kind": "goal_due", "level": "info", "text": f"目标「{g.get('title')}」{when}",
+                        "ask": f"「{g.get('title')}」这个目标快到期了，还来得及吗？"})
+    news = _safe(doctor.news_brief)
+    if news and news.get("due"):
+        out.append({"kind": "news", "level": "info", "text": "官方有新的活动或维护消息", "ask": "最近有什么新的活动和维护？"})
+    upd = _safe(doctor.update_brief)
+    if upd and upd.get("due"):
+        out.append({"kind": "update", "level": "info", "text": "有新版本可以更新", "ask": "有什么新版本？要不要更新？"})
     return out
 
 
@@ -440,6 +477,7 @@ class MonitorServer(ThreadingHTTPServer):
     只是让刚停的端口马上能再用，照旧开。"""
     allow_reuse_address = not WINDOWS
     allow_reuse_port = False
+    closing = False                                     # 看板要停了：推送的连接据此收尾
 
     def server_bind(self) -> None:
         if WINDOWS:
@@ -447,7 +485,7 @@ class MonitorServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-INDEX = json.dumps({"service": "maapilot-monitor", "api": ["api/state", "api/panels", "api/screen.jpg", "api/stream"]}).encode()
+INDEX = json.dumps({"service": "maapilot-monitor", "api": ["api/state", "api/panels", "api/events", "api/screen.jpg", "api/stream"]}).encode()
 
 
 def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda: None):
@@ -500,8 +538,54 @@ def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda:
                     self._send(200, frame, "image/jpeg")
             elif u.path == "/api/stream":
                 self._stream()
+            elif u.path == "/api/events":
+                self._events()
             else:
                 self._send(404, b"not found", "text/plain; charset=utf-8")
+
+        def _events(self) -> None:
+            """推送（Server-Sent Events）：连上时 state、panels 各发一次，之后变了才发（state 不比 now），没变化时定时发一个 ping 事件保活。
+            到浏览器断开或看板要停为止。"""
+            from maapilot.tools import panels
+
+            def dumps(d) -> str:
+                return json.dumps(d, ensure_ascii=False, default=str)
+
+            def write(text: str) -> None:
+                self.wfile.write(text.encode("utf-8"))
+                self.wfile.flush()
+                touch()                                 # 有人连着推送就不算闲
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.connection.settimeout(STREAM_WRITE_TIMEOUT)
+                last_state = last_panels = None
+                panels_at = wrote_at = 0.0
+                while not getattr(self.server, "closing", False):
+                    now = time.monotonic()
+                    st = state(screen, streamer)
+                    key = dumps({k: v for k, v in st.items() if k != "now"})
+                    if key != last_state:
+                        last_state = key
+                        write(f"event: state\ndata: {dumps(st)}\n\n")
+                        wrote_at = now
+                    if now - panels_at >= EVENTS_PANELS_EVERY or last_panels is None:
+                        panels_at = now
+                        pn = dumps(panels.api())
+                        if pn != last_panels:
+                            last_panels = pn
+                            write(f"event: panels\ndata: {pn}\n\n")
+                            wrote_at = now
+                    if now - wrote_at >= EVENTS_PING_EVERY:
+                        write("event: ping\ndata: {}\n\n")
+                        wrote_at = now
+                    time.sleep(EVENTS_STATE_EVERY)
+            except OSError:                             # 浏览器关了页面
+                pass
 
         def _stream(self) -> None:
             """一帧一帧往下写（格式见 monitor_stream），直到浏览器断开或模拟器那边断了。开不了 → 503 + 原因（面板退回截图）。"""
@@ -621,6 +705,7 @@ def cmd_monitor(args) -> dict:
     except KeyboardInterrupt:
         pass
     finally:
+        httpd.closing = True                            # 推送的连接看到它就收
         stop_idle.set()
         screen.stop()
         if streamer is not None:

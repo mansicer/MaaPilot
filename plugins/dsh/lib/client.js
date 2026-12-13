@@ -22,6 +22,12 @@ const DSH=`/maapilot/_dsh/`;
 const POLL_MS=2000;
 const SCHED_MS=30000;
 const PANELS_MS=15000;
+/** /api/events (push) gone or refused: poll instead, and try the push again this much later. */
+const PUSH_RETRY_MS=30000;
+/** The backend sends something (data or a `ping` event) at least every 15 s: silent for this long → reconnect. */
+const PUSH_SILENT_MS=45000;
+/** Re-render this often while visible, so texts worked out from the clock stay right when no data arrives. */
+const CLOCK_MS=30000;
 /** Below the 16:9 screen at full width, at least this much height left → panels under it (`stack`). */
 const INFO_MIN=160;
 /** Beside a screen as tall as the tab, at least this much width left → panels to its right (`side`). */
@@ -46,35 +52,38 @@ const CSS=`.dsh-maapilot-root{position:relative;display:flex;flex-direction:colu
 .dsh-maapilot-screen img,.dsh-maapilot-screen canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
 .dsh-maapilot-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px;text-align:center;color:#9aa3b2;font-size:13px}
 .dsh-maapilot-msg.dsh-maapilot-warn{background:rgba(0,0,0,.7);color:#e6ebf5}
+.dsh-maapilot-msg.dsh-maapilot-over{background:rgba(0,0,0,.55);text-shadow:0 1px 3px rgba(0,0,0,.8)}
 .dsh-maapilot-src,.dsh-maapilot-estat{position:absolute;font-size:11px;line-height:1.5;padding:1px 6px;border-radius:6px;background:rgba(11,15,23,.7);color:#e6ebf5;max-width:calc(100% - 12px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-maapilot-src{right:6px;bottom:6px;color:#9aa3b2}
 .dsh-maapilot-estat{left:6px;top:6px}
 .dsh-maapilot-info{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;padding:8px;overflow-y:auto;scrollbar-width:thin}
-.dsh-maapilot-panel{flex:none;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);padding:8px 12px;font-size:12px;line-height:1.5}
+.dsh-maapilot-panel{flex:none;min-width:0;overflow-wrap:anywhere;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);padding:8px 12px;font-size:12px;line-height:1.5}
 .dsh-maapilot-panel h3{margin:0 0 4px;font-size:12px;font-weight:500;color:var(--dsw-alias-label-tertiary);display:flex;align-items:center;gap:8px}
 .dsh-maapilot-panel.dsh-maapilot-folded h3{margin:0}
 .dsh-maapilot-head{flex:auto;min-width:0;display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;border-radius:4px;outline:none}
 .dsh-maapilot-head:hover,.dsh-maapilot-head:focus-visible{color:var(--dsw-alias-label-primary)}
 .dsh-maapilot-head span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-maapilot-chev{flex:none;transition:transform .15s}
-.dsh-maapilot-grip{flex:none;display:flex;align-items:center;margin-left:-6px;padding:2px;border-radius:4px;cursor:grab;touch-action:none;color:var(--dsw-alias-label-tertiary);opacity:.55}
+.dsh-maapilot-grip{flex:none;display:flex;align-items:center;margin-left:-6px;padding:2px;border-radius:4px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;color:var(--dsw-alias-label-tertiary);opacity:.55}
 .dsh-maapilot-grip:hover{opacity:1;color:var(--dsw-alias-label-primary)}
-.dsh-maapilot-dragging,.dsh-maapilot-dragging *{cursor:grabbing!important;user-select:none}
+.dsh-maapilot-dragging,.dsh-maapilot-dragging *{cursor:grabbing!important;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .dsh-maapilot-panel.dsh-maapilot-lifted{box-shadow:0 10px 28px rgba(0,0,0,.45);border-color:var(--dsw-alias-border-l1,var(--dsw-alias-border-l2))}
 .dsh-maapilot-folded .dsh-maapilot-chev{transform:rotate(-90deg)}
 .dsh-maapilot-sum{color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:16px}
 .dsh-maapilot-menuwrap{position:relative;flex:none;display:flex}
 .dsh-maapilot-more{cursor:pointer;font:inherit;font-size:13px;line-height:1;padding:2px 6px;border:0;border-radius:4px;background:none;color:var(--dsw-alias-label-tertiary)}
 .dsh-maapilot-more:hover,.dsh-maapilot-more[aria-expanded=true]{background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
-.dsh-maapilot-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:10;min-width:96px;display:flex;flex-direction:column;padding:4px;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.dsh-maapilot-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:10;min-width:96px;max-width:min(220px,calc(100vw - 32px));display:flex;flex-direction:column;padding:4px;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);box-shadow:0 6px 20px rgba(0,0,0,.35)}
 .dsh-maapilot-menu.dsh-maapilot-left{left:0;right:auto}
-.dsh-maapilot-menu button{text-align:left;cursor:pointer;font:inherit;font-size:12px;font-weight:400;line-height:1.5;padding:3px 8px;border:0;border-radius:4px;background:none;color:var(--dsw-alias-label-primary);white-space:nowrap}
+.dsh-maapilot-menu button{text-align:left;cursor:pointer;font:inherit;font-size:12px;font-weight:400;line-height:1.5;padding:3px 8px;border:0;border-radius:4px;background:none;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-maapilot-menu button:hover:not(:disabled){background:var(--dsw-alias-bg-base)}
 .dsh-maapilot-menu button:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
 .dsh-maapilot-menu hr{border:0;border-top:.5px solid var(--dsw-alias-border-l2);margin:4px 2px}
 .dsh-maapilot-addwrap{flex:none;align-self:flex-start}
-.dsh-maapilot-kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:2px 0}
+.dsh-maapilot-kv{display:grid;grid-template-columns:minmax(0,1fr) fit-content(65%);gap:8px;align-items:baseline;padding:2px 0}
 .dsh-maapilot-kv>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-maapilot-kv>span:last-child{text-align:right}
+.dsh-maapilot-panel h3 .dsh-maapilot-ask{flex:none;white-space:nowrap}
 .dsh-maapilot-muted{color:var(--dsw-alias-label-tertiary)}
 .dsh-maapilot-goal{padding:6px 0;border-top:.5px solid var(--dsw-alias-border-l2)}
 h3+.dsh-maapilot-goal{border-top:0}
@@ -97,6 +106,9 @@ h3+.dsh-maapilot-goal{border-top:0}
 .dsh-maapilot-alert{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--dsw-radius-sm);border:.5px solid rgba(239,68,68,.55);background:rgba(239,68,68,.12);font-size:12px;line-height:1.5;text-align:left;font-family:inherit;color:var(--dsw-alias-label-primary)}
 .dsh-maapilot-alert.dsh-maapilot-click:hover{background:rgba(239,68,68,.2)}
 .dsh-maapilot-alert::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:#ef4444}
+.dsh-maapilot-alert.dsh-maapilot-alert-info{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-l1,transparent)}
+.dsh-maapilot-alert.dsh-maapilot-alert-info.dsh-maapilot-click:hover{background:var(--dsw-alias-border-l2)}
+.dsh-maapilot-alert.dsh-maapilot-alert-info::before{background:var(--dsw-alias-label-tertiary)}
 .dsh-maapilot-achip{position:absolute;right:6px;top:6px;font-size:11px;line-height:1.5;padding:1px 8px;border-radius:6px;border:0;background:rgba(220,38,38,.85);color:#fff;font-family:inherit;max-width:calc(100% - 12px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-maapilot-achip.dsh-maapilot-click:hover{background:rgba(220,38,38,1)}
 .dsh-maapilot-goal-h{display:flex;align-items:baseline;gap:8px}
@@ -105,7 +117,22 @@ h3+.dsh-maapilot-goal{border-top:0}
 .dsh-maapilot-bar{height:4px;border-radius:2px;background:var(--dsw-alias-border-l2);margin:4px 0 3px;overflow:hidden}
 .dsh-maapilot-bar>i{display:block;height:100%;border-radius:2px;background:var(--dsw-alias-brand,#4d6bfe)}
 .dsh-maapilot-click{cursor:pointer;border-radius:4px}
-.dsh-maapilot-click:hover{background:var(--dsw-alias-bg-base)}`;
+.dsh-maapilot-click:hover{background:var(--dsw-alias-bg-base)}
+.dsh-maapilot-root{-webkit-tap-highlight-color:transparent}
+.dsh-maapilot-info{overscroll-behavior:contain}
+@media (pointer:coarse){
+.dsh-maapilot-panel h3{min-height:36px}
+.dsh-maapilot-grip{min-width:36px;min-height:36px;justify-content:center;margin-left:-10px;margin-right:-6px;opacity:.8}
+.dsh-maapilot-head{min-height:36px}
+.dsh-maapilot-more{min-width:36px;min-height:36px;font-size:16px;margin-right:-6px}
+.dsh-maapilot-menu{min-width:128px}
+.dsh-maapilot-menu button{font-size:14px;padding:8px 12px;min-height:38px}
+.dsh-maapilot-ask,.dsh-maapilot-msg button{min-height:36px;padding:6px 12px;font-size:13px}
+.dsh-maapilot-asks{gap:8px}
+.dsh-maapilot-alert{min-height:40px}
+.dsh-maapilot-achip{padding:7px 12px;font-size:12px}
+.dsh-maapilot-goal.dsh-maapilot-click,.dsh-maapilot-item.dsh-maapilot-click,.dsh-maapilot-muted.dsh-maapilot-click{padding-top:9px;padding-bottom:9px}
+}`;
 
 function ensureStyle(){
   if(typeof document===`undefined`||document.getElementById(STYLE_ID)!==null)return()=>{};
@@ -170,8 +197,8 @@ const stepName=s=>STEPS[s]||``;
 const pad=n=>String(n).padStart(2,`0`);
 const hm=iso=>{const d=new Date(iso);return isNaN(d)?``:`${pad(d.getHours())}:${pad(d.getMinutes())}`};
 const dayOf=iso=>{const d=new Date(iso);return isNaN(d)?``:`${d.getMonth()+1} 月 ${d.getDate()} 日`};
-const since=iso=>{
-  const s=Math.max(0,Math.round((Date.now()-new Date(iso))/1000));
+const since=(iso,now)=>{
+  const s=Math.max(0,Math.round(((now==null?Date.now():now)-new Date(iso))/1000));
   return s>=3600?`${Math.floor(s/3600)}:${pad(Math.floor(s/60)%60)}:${pad(s%60)}`:`${Math.floor(s/60)}:${pad(s%60)}`;
 };
 const dur=s=>s==null?``:s>=60?`${Math.floor(s/60)} 分 ${Math.round(s%60)} 秒`:`${s} 秒`;
@@ -289,7 +316,7 @@ const goalPct=p=>p&&typeof p.done===`number`&&typeof p.total===`number`&&p.total
 /** The muted line under a goal: status, time left, what is still missing, whether the depot covers the materials. */
 function goalLine(g){
   const p=g.progress||{};
-  return[g.status||``,g.days_left!=null?`还剩 ${g.days_left} 天`:``,p.gap||``,
+  return[g.status||``,g.days_left!=null?`还剩 ${g.days_left} 天`:``,p.gap||``,p.unknown?`${p.unknown}还没读到`:``,
     p.materials_short==null?``:p.materials_short?`材料还差 ${p.materials_short} 种`:`材料已备齐`].filter(Boolean).join(` · `);
 }
 function toggleFolded(layout,id){
@@ -311,6 +338,24 @@ function cleanPanels(d){
 const dayWord=(iso,now)=>{const a=new Date(iso),b=new Date(now);if(isNaN(a))return``;
   const n=Math.round((new Date(a.getFullYear(),a.getMonth(),a.getDate())-new Date(b.getFullYear(),b.getMonth(),b.getDate()))/864e5);
   return n===0?`今天`:n===1?`明天`:n===-1?`昨天`:dayOf(iso)};
+/** The caption on a picture that stopped updating: "画面停在 14:32", "画面停在 昨天 23:58", "画面停在 12 月 11 日 23:58". */
+const frozenText=(at,now)=>{const t=hm(at),d=dayWord(at,now);return t?`画面停在 ${d&&d!==`今天`?d+` `:``}${t}`:``};
+/** The backend's clock minus this device's, in ms; 0 when the answer has no usable time or they agree within 2 s. */
+const clockSkew=(serverNow,localNow)=>{const t=new Date(serverNow).getTime(),d=t-localNow;return isNaN(t)||Math.abs(d)<2000?0:d};
+/** What to keep open: the push (/api/events) whenever visible; the polls only while the push is not delivering,
+ *  and /api/panels only when panels are drawn. */
+const feedPlan=(visible,push,withPanels)=>({events:!!visible,state:!!visible&&!push,panels:!!visible&&!push&&!!withPanels});
+/** The JSON object in a pushed event's data, or null. */
+const sseJson=text=>{try{const d=JSON.parse(text);return d&&typeof d===`object`&&!Array.isArray(d)?d:null}catch{return null}};
+/** The backend is showing the emulator itself (or the demo pictures), not an old screenshot file or nothing. */
+const liveSource=source=>source===`live`||source===`demo`;
+/**
+ * Fetch the next screenshot? `frame` is what the screen holds: {at: when the last real picture arrived (0: never), from: `shot`|`video`}.
+ * Before any real picture: yes (show whatever the backend has). After one: only while the backend sees the emulator, and
+ * after video only once the backend's own screenshot (`shotAt`, ms on this device's clock) is as new as the last video frame,
+ * so the last picture stays when the emulator goes away.
+ */
+const shotWanted=(source,frame,shotAt)=>!frame.at||liveSource(source)&&(frame.from!==`video`||shotAt>frame.at-3000);
 const isToday=iso=>dayOf(iso)!==``&&dayOf(iso)===dayOf(Date.now());
 /** "14:32" today, else "12 月 11 日 14:32". */
 const whenShort=iso=>isToday(iso)?hm(iso):[dayOf(iso),hm(iso)].filter(Boolean).join(` `);
@@ -430,7 +475,15 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   const [shotUrl,setShotUrl]=useState(null);
   const [videoOn,setVideoOn]=useState(false);
   const [attempt,setAttempt]=useState(0);
-  const [,setTick]=useState(0);
+  const [tick,setTick]=useState(0);
+  const [push,setPush]=useState(false);         // true while /api/events delivers: then nothing is polled
+  const [pushTry,setPushTry]=useState(0);
+  const feed0=feedPlan(visible,push,withPanels);
+  const clock=useRef(0);                        // the backend's clock minus this device's (ms): timers count on the backend's
+  const scr=useRef({});                         // latest st.screen, for the screenshot loop
+  const pic=useRef(null);                       // the picture on the screen: {at, from} (see shotWanted)
+  if(pic.current===null)pic.current={at:0,from:``};
+  const gotState=useCallback(d=>{clock.current=clockSkew(d.now,Date.now());setSt(d);setBackend(null)},[]);
   const rerender=useCallback(()=>setTick(n=>n+1),[]);
   const alive=useRef({mounted:true,visible});
   alive.current.visible=visible;
@@ -459,9 +512,9 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     return()=>document.removeEventListener(`visibilitychange`,on);
   },[]);
 
-  // /api/state every 2 s; when it fails, ask the Node half why (starting / failed / not configured).
+  // /api/state every 2 s while the push is not delivering; when it fails, ask the Node half why (starting / failed / not configured).
   useEffect(()=>{
-    if(!visible)return;
+    if(!feed0.state)return;
     let stop=false,timer=0,slow=0;
     const ctl=new AbortController();
     const opts=Object.assign({signal:ctl.signal},FETCH);
@@ -477,7 +530,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
       slow=setTimeout(()=>checkBackend(true),1500);   // a cold start holds this request up to 30 s: say why meanwhile
       try{
         const r=await fetch(API+`state`,opts);
-        if(r.ok){const d=await r.json();if(!stop){setSt(d);setBackend(null)}ok=true}
+        if(r.ok){const d=await r.json();if(!stop&&d&&typeof d===`object`)gotState(d);ok=true}
       }catch{}
       clearTimeout(slow);
       if(stop)return;
@@ -486,7 +539,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     };
     step();
     return()=>{stop=true;ctl.abort();clearTimeout(timer);clearTimeout(slow)};
-  },[visible,attempt]);
+  },[feed0.state,attempt,gotState]);
 
   // DSH's scheduled dailies, every 30 s (only used next to the draft buttons).
   useEffect(()=>{
@@ -504,10 +557,11 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     return()=>{stop=true;ctl.abort();clearTimeout(timer)};
   },[visible,canDraft]);
 
-  // /api/panels (sanity, events, custom panels): when shown and every 15 s; a failed fetch keeps the last answer.
+  // /api/panels (sanity, events, custom panels): when shown and every 15 s, while the push is not delivering;
+  // a failed fetch keeps the last answer.
   const [pn,setPn]=useState(void 0);            // undefined while loading, null when there is none
   useEffect(()=>{
-    if(!visible||!withPanels)return;
+    if(!feed0.panels)return;
     let stop=false,timer=0;
     const ctl=new AbortController();
     const load=async()=>{
@@ -519,7 +573,28 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     };
     load();
     return()=>{stop=true;ctl.abort();clearTimeout(timer)};
-  },[visible,withPanels,attempt]);
+  },[feed0.panels,attempt]);
+
+  // The push: /api/events sends `state` and `panels` when they change (same JSON as the two polls above). While it
+  // delivers, nothing is polled. Refused or broken (an older backend has no such address): back to polling, and
+  // try the push again 30 s later. Closed while the page is hidden.
+  useEffect(()=>{
+    if(!feed0.events||typeof EventSource!==`function`)return;
+    let es=null,timer=0,dog=0,done=false;
+    try{es=new EventSource(API+`events`)}catch{return}
+    const fail=()=>{
+      if(done)return;
+      done=true;clearTimeout(dog);es.close();setPush(false);
+      timer=setTimeout(()=>setPushTry(n=>n+1),PUSH_RETRY_MS);
+    };
+    const heard=()=>{clearTimeout(dog);dog=setTimeout(fail,PUSH_SILENT_MS)};
+    heard();
+    es.addEventListener(`state`,e=>{heard();const d=sseJson(e.data);if(d&&!done){gotState(d);setPush(true)}});
+    es.addEventListener(`panels`,e=>{heard();const d=cleanPanels(sseJson(e.data));if(!done)setPn(p=>d||(p===void 0?null:p))});
+    es.addEventListener(`ping`,heard);
+    es.onerror=fail;
+    return()=>{done=true;clearTimeout(timer);clearTimeout(dog);es.close();if(alive.current.mounted)setPush(false)};
+  },[feed0.events,pushTry,attempt,gotState]);
 
   // Which panels, in what order, folded or not: this device only.
   const [layout,setLayout]=useState(readLayout);
@@ -553,16 +628,23 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   const infoRef=useRef(null);
   const [drag,setDrag]=useState(null);   // {id, from, to, dy, shift:{id:px}, settling} while dragging
 
-  // Screenshot about every second while the video is off; a failed fetch keeps the last picture.
+  // Screenshot about every second while the video is off; a failed fetch keeps the last picture, and so does an
+  // emulator that went away (shotWanted): the last real picture stays on the screen.
   useEffect(()=>{
     if(!visible||videoOn)return;
     let stop=false,timer=0;
     const ctl=new AbortController();
     const step=async()=>{
       let wait=2000;
-      try{
+      const f=pic.current,sc=scr.current;
+      if(!shotWanted(sc.source,f,new Date(sc.at).getTime()-clock.current))wait=1000;
+      else try{
         const r=await fetch(`${API}screen.jpg?t=${Date.now()}`,Object.assign({signal:ctl.signal},FETCH));
-        if(r.ok){const b=await r.blob();if(stop)return;setShotUrl(URL.createObjectURL(b));wait=1000}
+        if(r.ok){
+          const b=await r.blob();if(stop)return;
+          f.from=`shot`;if(liveSource(scr.current.source))f.at=Date.now();
+          setShotUrl(URL.createObjectURL(b));wait=1000;
+        }
       }catch{}
       if(!stop)timer=setTimeout(step,wait);
     };
@@ -599,7 +681,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
                 if(c.width!==f.displayWidth||c.height!==f.displayHeight){c.width=f.displayWidth;c.height=f.displayHeight}
                 c.getContext(`2d`).drawImage(f,0,0);
               }
-              f.close();v.frames++;
+              f.close();v.frames++;pic.current.at=Date.now();pic.current.from=`video`;
               if(!v.on&&!done){v.on=true;v.why=``;if(alive.current.mounted)setVideoOn(true)}
             },
             error:e=>stop(`视频解码出错：`+e.message),
@@ -638,10 +720,15 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   },[rerender]);
 
   // Start the video when the backend says the stream is ready (retry 10 s after it stopped); stop it when hidden / unmounted.
+  // (`tick`: the state no longer arrives every 2 s, so the retry sets its own timer.)
   useEffect(()=>{
     const v=vid.current,sc=st&&st.screen;
-    if(visible&&!v.on&&!v.trying&&v.can&&sc&&sc.stream&&sc.stream.ready&&Date.now()>=v.retryAt)startVideo();
-  },[st,visible,startVideo]);
+    if(!(visible&&!v.on&&!v.trying&&v.can&&sc&&sc.stream&&sc.stream.ready))return;
+    const wait=v.retryAt-Date.now();
+    if(wait<=0){startVideo();return}
+    const t=setTimeout(rerender,wait+20);
+    return()=>clearTimeout(t);
+  },[st,visible,startVideo,tick,rerender]);
   useEffect(()=>{
     if(!visible)return;
     return()=>{const s=vid.current.stop;if(s)s(``,0)};
@@ -661,19 +748,33 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
     const t=setInterval(rerender,1000);
     return()=>clearInterval(t);
   },[running,visible,rerender]);
+  // Everything else worked out from the clock (sanity, events, 今天 / 昨天): data now arrives only when it changes.
+  useEffect(()=>{
+    if(!visible)return;
+    const t=setInterval(rerender,CLOCK_MS);
+    return()=>clearInterval(t);
+  },[visible,rerender]);
 
   // ---- Screen overlays.
   const v=vid.current;
   const sc=st&&st.screen||{};
+  scr.current=sc;
+  const nowMs=Date.now()+clock.current;         // now on the backend's clock: its timestamps are compared with this
   const run=st&&st.running;
   const daily=st&&st.daily||{};
   const dr=daily.running,open=daily.open;
   const runName=run?label(run.job||run.owner):``;
-  const estat=dr?`日常运行中`+(stepName(dr.step)?` · ${stepName(dr.step)}`:``)+(dr.started_at?` · ${since(dr.started_at)}`:``)
-    :runName?runName+(run.since?` · ${since(run.since)}`:``):``;
+  const estat=dr?`日常运行中`+(stepName(dr.step)?` · ${stepName(dr.step)}`:``)+(dr.started_at?` · ${since(dr.started_at,nowMs)}`:``)
+    :runName?runName+(run.since?` · ${since(run.since,nowMs)}`:``):``;
   // Where the picture comes from, in plain words; the technical reasons stay out of the panel.
+  // The emulator or the backend went away after a real picture arrived: that picture stays, dimmed, with when it stopped.
+  const fr=pic.current;
+  const onCanvas=videoOn||fr.from===`video`;    // the canvas keeps the last video frame after the video stops
+  const hasPic=onCanvas||!!shotUrl;
+  const frozen=!videoOn&&fr.at>0&&hasPic&&!!(backend||st&&!liveSource(sc.source));
   let src=``;
-  if(videoOn)src=`实时`+(v.fps?` · ${v.fps} FPS`:``);
+  if(frozen)src=frozenText(fr.at,Date.now());
+  else if(videoOn)src=`实时`+(v.fps?` · ${v.fps} FPS`:``);
   else if(sc.source===`live`&&sc.at)src=`${hm(sc.at)} 更新`;
   else if(sc.source===`file`&&sc.at)src=`${hm(sc.at)} 的画面（模拟器未连接）`;
   else if(sc.source===`demo`)src=`演示`;
@@ -683,18 +784,19 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   let msg=null,warn=true;
   if(backend)msg=backend.state===`starting`||(backend.state===`down`&&backend.launchable)?PREPARING:[`暂时无法显示游戏画面`,retry];
   else if(!st){msg=PREPARING;warn=false}
-  else if(!videoOn&&!(sc.source===`live`||sc.source===`demo`||sc.source===`file`))msg=`看不到游戏画面，请确认模拟器已启动`;
-  else if(!videoOn&&!shotUrl){msg=PREPARING;warn=false}
+  else if(frozen||!videoOn&&!(liveSource(sc.source)||sc.source===`file`))msg=`看不到游戏画面，请确认模拟器已启动`;
+  else if(!hasPic){msg=PREPARING;warn=false}
   const alerts=st&&Array.isArray(st.alerts)?st.alerts.filter(a=>a&&typeof a.text===`string`):[];
+  const urgent=alerts.filter(a=>a.level!==`info`);       // the chip on the screen is only for things to act on
   const screen=h(`div`,{className:cx(`wrap`)},h(`div`,{className:cx(`screen`)},
-    shotUrl&&!videoOn?h(`img`,{src:shotUrl,alt:TITLE}):null,
-    h(`canvas`,{ref:canvasRef,style:videoOn?void 0:{display:`none`}}),
-    msg?h(`div`,{className:cx(`msg`,warn&&`warn`)},...(Array.isArray(msg)?msg.map((m,i)=>typeof m===`string`?h(`div`,{key:i},m):h(React.Fragment,{key:i},m)):[msg])):null,
+    shotUrl&&!onCanvas?h(`img`,{src:shotUrl,alt:TITLE}):null,
+    h(`canvas`,{ref:canvasRef,style:onCanvas?void 0:{display:`none`}}),
+    msg?h(`div`,{className:cx(`msg`,warn&&`warn`,warn&&frozen&&`over`)},...(Array.isArray(msg)?msg.map((m,i)=>typeof m===`string`?h(`div`,{key:i},m):h(React.Fragment,{key:i},m)):[msg])):null,
     src?h(`div`,{className:cx(`src`)},src):null,
     estat?h(`div`,{className:cx(`estat`)},estat):null,
     // No room for panels: the things waiting for the user still show, as one chip on the screen.
-    !withPanels&&alerts.length?h(`button`,{type:`button`,className:cx(`achip`,canDraft&&`click`),title:alerts.map(a=>a.text).join(`\n`)+(canDraft?`\n`+ASK_HINT:``),
-      onClick:canDraft?()=>ask(alerts[0].ask):void 0},alerts.length>1?`${alerts.length} 件事待处理`:alerts[0].text):null));
+    !withPanels&&urgent.length?h(`button`,{type:`button`,className:cx(`achip`,canDraft&&`click`),title:urgent.map(a=>a.text).join(`\n`)+(canDraft?`\n`+ASK_HINT:``),
+      onClick:canDraft?()=>ask(urgent[0].ask):void 0},urgent.length>1?`${urgent.length} 件事待处理`:urgent[0].text):null));
   if(!withPanels)return h(`div`,{ref:rootRef,className:cx(`root`)},screen);
 
   // ---- Panels: 日常.
@@ -752,7 +854,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
   });
 
   // ---- The panels this device shows, each foldable, with a ⋯ menu (上移 / 下移 / 移除); then 添加面板.
-  const now=Date.now();
+  const now=nowMs;
   const customs=pn&&pn.custom||[];
   const customIds=customs.map(c=>`custom:${c.id}`);
   const shown=shownIds(layout,customIds);
@@ -809,7 +911,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
       :{transform:drag.shift[id]?`translateY(${drag.shift[id]}px)`:`none`,transition:`transform .18s ease`};
     return h(`div`,{key:id,"data-dsh-maapilot-panel":id,style,className:cx(`panel`,folded&&`folded`,lifted&&`lifted`)},
       h(`h3`,null,
-        h(`span`,{className:cx(`grip`),title:`拖动调整顺序`,onPointerDown:startDrag},h(Grip)),
+        h(`span`,{className:cx(`grip`),title:`拖动调整顺序`,onPointerDown:startDrag,onContextMenu:e=>e.preventDefault()},h(Grip)),
         h(`span`,{className:cx(`head`),role:`button`,tabIndex:0,"aria-expanded":!folded,onClick:toggle,
           onKeyDown:e=>{if(e.key===`Enter`||e.key===` `){e.preventDefault();toggle()}}},h(Chevron),h(`span`,null,title)),
         folded?null:action,
@@ -846,7 +948,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
       canDraft?h(`button`,{type:`button`,role:`menuitem`,title:ASK_HINT,onClick:()=>{setMenu(null);ask(`帮我加一个面板：`)}},`新建自定义面板…`):null):null):null;
 
   const alertBar=alerts.length?h(`div`,{key:`alerts`,className:cx(`alerts`)},alerts.map((a,i)=>h(`button`,{key:i,type:`button`,
-    className:cx(`alert`,canDraft&&`click`),title:canDraft?ASK_HINT:void 0,onClick:canDraft?()=>ask(a.ask):void 0},a.text))):null;
+    className:cx(`alert`,a.level===`info`&&`alert-info`,canDraft&&`click`),title:canDraft?ASK_HINT:void 0,onClick:canDraft?()=>ask(a.ask):void 0},a.text))):null;
   return h(`div`,{ref:rootRef,className:cx(`root`,`with`,mode===`stack`&&`tall`,mode===`side`&&`side`,mode===`shrink`&&`shrink`,drag&&`dragging`)},screen,
     h(`div`,{ref:infoRef,className:cx(`info`)},alertBar,shown.map(panel),adder));
 }
@@ -888,5 +990,5 @@ function apply(ctx){
 exports.apply=apply;exports.inject=inject;exports.MAAPILOT_KIND=MAAPILOT_KIND;
 // Pure helpers, for plugins/dsh/test (Node): no DOM, no React rendering.
 exports.__test={parseLayout,fullOrder,shownIds,movePanel,placePanel,removePanel,addPanel,toggleFolded,pruneLayout,cleanPanels,
-  layoutMode,goalPct,goalLine,scheduleSummary,panelSummary,label,keyArg,dayWord,sanityEst,sanityNow,liveEvents,eventWhen,INFO_MIN,SIDE_MIN};
+  layoutMode,goalPct,goalLine,scheduleSummary,panelSummary,label,keyArg,dayWord,sanityEst,sanityNow,liveEvents,eventWhen,frozenText,clockSkew,feedPlan,sseJson,liveSource,shotWanted,since,INFO_MIN,SIDE_MIN};
 return module.exports}});

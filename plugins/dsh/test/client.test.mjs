@@ -62,6 +62,7 @@ test('goal progress and its line', () => {
   assert.equal(T.goalLine({status: '进行中', days_left: 3.7, progress: {gap: '技能3专精 专1→专3', materials_short: 2}}),
     '进行中 · 还剩 3.7 天 · 技能3专精 专1→专3 · 材料还差 2 种')
   assert.equal(T.goalLine({progress: {materials_short: 0}}), '材料已备齐')
+  assert.equal(T.goalLine({status: '进行中', progress: {unknown: '技能3专精', materials_short: 3}}), '进行中 · 技能3专精还没读到 · 材料还差 3 种')
   assert.equal(T.goalLine({}), '')
 })
 
@@ -100,4 +101,50 @@ test('cleanPanels drops malformed custom panels', () => {
   assert.equal(T.cleanPanels({custom: []}), null)
   const p = T.cleanPanels({builtin: {}, custom: [{id: ''}, {id: 'a', rows: [{label: 'x', value: 3}, null]}]})
   assert.deepEqual(p.custom, [{id: 'a', title: '自定义面板', rows: [{label: 'x', value: '3'}], ask: null}])
+})
+
+test('frozenText says when the picture stopped', () => {
+  const now = new Date(2026, 11, 14, 9, 30).getTime()                       // local time, like the panel
+  assert.equal(T.frozenText(new Date(2026, 11, 14, 9, 5).getTime(), now), '画面停在 09:05')
+  assert.equal(T.frozenText(new Date(2026, 11, 13, 23, 58).getTime(), now), '画面停在 昨天 23:58')
+  assert.equal(T.frozenText(new Date(2026, 11, 11, 23, 58).getTime(), now), '画面停在 12 月 11 日 23:58')
+  assert.equal(T.frozenText(NaN, now), '')
+})
+
+test('feedPlan: push when visible, polls only while the push is not delivering', () => {
+  assert.deepEqual(T.feedPlan(true, false, true), {events: true, state: true, panels: true})
+  assert.deepEqual(T.feedPlan(true, false, false), {events: true, state: true, panels: false})   // no panels drawn: not fetched
+  assert.deepEqual(T.feedPlan(true, true, true), {events: true, state: false, panels: false})
+  assert.deepEqual(T.feedPlan(false, true, true), {events: false, state: false, panels: false})  // hidden: nothing
+})
+
+test('sseJson takes objects only', () => {
+  assert.deepEqual(T.sseJson('{"now":"x"}'), {now: 'x'})
+  assert.equal(T.sseJson('[1]'), null)
+  assert.equal(T.sseJson('nope'), null)
+  assert.equal(T.sseJson(undefined), null)
+})
+
+test('clockSkew and since count on the backend clock', () => {
+  const local = Date.parse('2026-12-14T10:00:00+08:00')
+  assert.equal(T.clockSkew('2026-12-14T10:00:01+08:00', local), 0)          // within 2 s: the same clock
+  assert.equal(T.clockSkew('2026-12-14T10:05:00+08:00', local), 300000)
+  assert.equal(T.clockSkew(undefined, local), 0)
+  assert.equal(T.since('2026-12-14T09:59:03+08:00', local), '0:57')
+  assert.equal(T.since('2026-12-14T08:59:03+08:00', local + 300000), '1:05:57')
+  assert.equal(T.since('2026-12-14T10:00:09+08:00', local), '0:00')         // never negative
+})
+
+test('shotWanted keeps the last real picture when the emulator goes away', () => {
+  const t = 1e12
+  assert.equal(T.shotWanted('none', {at: 0, from: ''}, NaN), true)          // nothing yet: take whatever there is
+  assert.equal(T.shotWanted('file', {at: 0, from: 'shot'}, t), true)
+  assert.equal(T.shotWanted('live', {at: t, from: 'shot'}, t), true)
+  assert.equal(T.shotWanted('file', {at: t, from: 'shot'}, t + 5000), false) // an old screenshot file must not replace it
+  assert.equal(T.shotWanted('none', {at: t, from: 'video'}, t), false)
+  assert.equal(T.shotWanted('live', {at: t, from: 'video'}, t - 60000), false) // backend's screenshot predates the video
+  assert.equal(T.shotWanted('live', {at: t, from: 'video'}, NaN), false)
+  assert.equal(T.shotWanted('live', {at: t, from: 'video'}, t + 1000), true)
+  assert.equal(T.liveSource('demo'), true)
+  assert.equal(T.liveSource('file'), false)
 })
