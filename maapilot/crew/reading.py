@@ -62,7 +62,21 @@ def matches(text: str, word: str, vocab: Iterable[str] = ()) -> bool:
     return best_word(text, [word, *vocab]) == word
 
 
-# ---- 数字："有/要"标签 -------------------------------------------------------------
+# ---- 数字 -------------------------------------------------------------------------
+
+# RANK / STAGE 后只有一位数字。只纠正数字位，不替换标签或模组代号里的字母。
+LABEL_DIGITS = str.maketrans({"I": "1", "L": "1", "|": "1", "丨": "1", "｜": "1", "亻": "1", "S": "5", "G": "6"})
+
+
+def label_digit(text: str, label: str, maximum: int) -> int | None:
+    m = re.fullmatch(re.escape(label) + r"\s*(\S)", text.strip().upper())
+    if not m:
+        return None
+    digit = m.group(1).translate(LABEL_DIGITS)
+    if digit.isdecimal() and 1 <= int(digit) <= maximum:
+        return int(digit)
+    return None
+
 
 # 斜杠的形近字（真机读到过的）："47|12"、"8Z1"、"14:1"、"8?1"
 SLASH_LIKE = "/|｜\\:：;；?？Z"

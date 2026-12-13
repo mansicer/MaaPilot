@@ -51,7 +51,7 @@ TABLE_SCHEMA: dict[str, dict] = {
     "zone_table": {"top": {"weeklyAdditionInfo": dict}, "entries": ("zones", ("zoneNameFirst", "zoneNameSecond"), "")},
     "uniequip_table": {"top": {"charEquip": dict, "missionList": dict},
                        "entries": ("equipDict", ("uniEquipId", "uniEquipName", "charId", "itemCost", "unlockEvolvePhase",
-                                                 "unlockLevel", "missionList"), "")},
+                                                 "unlockLevel", "missionList", "typeName1", "typeName2"), "")},
     "activity_table": {"top": {"zoneToActivity": dict}, "entries": ("basicInfo", ("name",), "")},
     "skill_table": {"entries": ("", ("skillId", "levels"), "")},
 }

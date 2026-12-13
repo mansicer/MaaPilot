@@ -87,7 +87,7 @@ def normalize(cmd: str) -> list[str]:
     return parts
 
 
-_FLAGS_WITHOUT_VALUE = {"--brief", "--offline", "--fix", "--formation", "--last", "--all", "--replace-old",
+_FLAGS_WITHOUT_VALUE = {"--brief", "--offline", "--fix", "--formation", "--last", "--all", "--replace-old", "--full",
                         "--dry-run", "--interactive", "--no-agent", "--expiring-medicine", "--refresh"}
 
 

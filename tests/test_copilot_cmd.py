@@ -126,6 +126,68 @@ def run(capsys, *argv):
 
 # --- 差距 ------------------------------------------------------------------------------------
 
+def test_show_and_find_use_live_skill(site, capsys):
+    from maapilot.tools import live_box
+    box(BOX_MAA, "maa")
+    args = ("copilot", "show", "2")
+    before = run(capsys, *args)[1]["data"]
+    assert before["meets"] is None
+    assert before["opers"][0]["unknown"] == ["技能等级", "专精"]
+    live_box.record("遥", source="state op", skill_level=7)
+    assert run(capsys, *args)[1]["data"]["opers"][0]["unknown"] == ["专精"]
+    live_box.record("遥", source="op progress", mastery={2: 3})
+    assert run(capsys, *args)[1]["data"]["meets"] is True
+    assert run(capsys, "copilot", "find", "YW-4")[1]["data"]["plans"][0]["meets"] is True
+    # 部分现场读数不能证明没解锁另一个技能，也不补出清单中没有的人。
+    live_box.record("史尔特尔", source="state op", elite=2, level=60)
+    ops = copilot_cmd.load_box()
+    assert "史尔特尔" not in ops
+    assert copilot_cmd.skill_locked(3, ops["遥"], None) is None
+
+
+def test_missing_and_unknown(site, capsys):
+    box({"遥": BOX_MAA["遥"]}, "maa")
+    report = run(capsys, "copilot", "show", "1")[1]["data"]
+    assert report["meets"] is False
+    assert report["missing_ops"] == ["德克萨斯"]
+    assert "χ模组" in report["opers"][0]["unknown"]
+
+
+def test_mastery_requires_a_skill_number():
+    p = copilot_cmd.annotate(plan(1, [{"name": "遥", "requirements": req(skill_level=10)}]), BOX_SKLAND, MTYPES)
+    assert p["meets"] is None and p["gap_count"] == 0
+    assert p["opers"][0]["unknown"] == ["专精"]
+
+
+@pytest.mark.parametrize("field,label", [("elite", "精英化"), ("level", "等级"), ("potential", "潜能")])
+def test_missing_stat_is_not_a_pass_or_a_gap(field, label):
+    op = {"elite": 2, "level": 60, "potential": 2}
+    del op[field]
+    p = copilot_cmd.annotate(plan(1, [{"name": "遥", "requirements": req(skill_level=0, pot=2)}]),
+                             {"遥": op}, MTYPES)
+    assert p["meets"] is None and p["gap_count"] == 0
+    assert p["opers"][0]["unknown"] == [label]
+
+
+def test_groups_cannot_reuse_an_operator():
+    b, c = ({"name": n, "requirements": {"elite": 2}} for n in ("B", "C"))
+    groups = [{"name": "任选", "opers": [b, c]}, {"name": "必选", "opers": [b]}]
+    ops = {"B": {"elite": 2}, "C": {"elite": 2}}
+    p = copilot_cmd.annotate(plan(1, [], groups), ops, MTYPES)
+    assert p["meets"] is True and [g["best"] for g in p["groups"]] == ["C", "B"]
+    for fixed, slots in [([], groups), ([b], groups[:1])]:
+        p = copilot_cmd.annotate(plan(1, fixed, slots), {"B": ops["B"]}, MTYPES)
+        assert p["meets"] is False and not p["all_owned"] and len(p["missing_ops"]) == 1
+        assert sum(bool(g["best"]) for g in p["groups"]) == 1 - len(fixed)
+
+
+def test_distinct_group_choice_preserves_verified_match():
+    groups = [{"name": n, "opers": [{"name": op, "requirements": {"elite": 2}} for op in choices]}
+              for n, choices in [("甲", "BC"), ("乙", "BE")]]
+    p = copilot_cmd.annotate(plan(1, [], groups), {"B": {"elite": 2}, "C": {"elite": 1}, "E": {"elite": 2}}, MTYPES)
+    assert p["meets"] is True and [g["best"] for g in p["groups"]] == ["B", "E"]
+
+
 def test_gaps_skland():
     op = BOX_SKLAND["德克萨斯"]
     cur = copilot_cmd.current(op, 1, MTYPES)
@@ -157,6 +219,45 @@ def test_module_unlock_inference():
     lk = {"elite": 2, "level": 60, "modules": [{"id": "uniequip_002_yao", "level": 1, "locked": True}]}
     cur = copilot_cmd.current(lk, 1, MTYPES)
     assert copilot_cmd.gaps(req(level=0, skill_level=0, module=1), 1, lk, cur, MTYPES) == ["要χ模组，现在没有"]
+
+
+@pytest.mark.parametrize("x,need,meets,gap,unknown", [
+    ({"level": 3}, 3, True, [], []),
+    ({"level": 1, "locked": False}, 0, True, [], []),
+    ({"level": 1, "locked": True}, 2, False, ["要χ模组，现在没有"], []),
+    ({"level": 2}, 3, False, ["要χ模组 3级，现在 2级"], []),
+    ({"level": None, "locked": False}, 2, None, [], ["χ模组等级"]),
+    ({"level": 1}, 2, None, [], ["χ模组"]),
+    (None, 2, None, [], ["χ模组"]),
+])
+def test_module_requirements_use_owned_not_equipped(x, need, meets, gap, unknown):
+    mods = [{"id": "uniequip_003_yao", "level": 3, "equipped": True}]
+    if x is not None:
+        mods.append({"id": "uniequip_002_yao", "equipped": False, **x})
+    op = {"name": "遥", "requirements": {"module": 1, "module_level": need}}
+    result = copilot_cmd.annotate(plan(10, [op]), {"遥": {"elite": 2, "modules": mods}}, MTYPES)
+    assert result["meets"] is meets
+    assert result["opers"][0]["gaps"] == gap
+    assert result["opers"][0]["unknown"] == unknown
+
+
+def test_find_show_reuse_modules_without_skland(site, capsys):
+    from maapilot.tools import live_box
+    box(BOX_MAA, "maa")
+    site.plans = {8: plan(8, [{"name": "遥", "requirements": {"module": 1, "module_level": 2}}])}
+
+    def check(expected):
+        assert run(capsys, "copilot", "show", "8")[1]["data"]["meets"] is expected
+        assert run(capsys, "copilot", "find", "YW-4")[1]["data"]["plans"][0]["meets"] is expected
+
+    live_box.record("遥", source="state op", modules={"Y": 3})
+    check(None)
+    live_box.record("遥", source="state op", modules={"X": 0})
+    check(False)
+    live_box.record("遥", source="state op", modules={"X": 1})
+    check(False)
+    live_box.record("遥", source="state op", modules={"X": 2})
+    check(True)
 
 
 def test_strip_requirements():

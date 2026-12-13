@@ -126,7 +126,10 @@ class SkillGame:
         self.backs += 1
         self.dialog = False
 
-    def ocr(self, *a, **k):
+    def ocr(self, roi, *a, **k):
+        from maapilot.crew import upgrade
+        if not self.dialog and roi == upgrade.SKILL_RANK_ROI:
+            return [SimpleNamespace(text=f"RANK {self.rank}")]
         return []
 
 
@@ -135,7 +138,6 @@ def skill_game(monkeypatch):
     from maapilot.crew import overlays, upgrade
     monkeypatch.setattr(overlays, "dismiss_all", lambda g, **k: [])
     monkeypatch.setattr(upgrade, "on_operator_page", lambda g: not g.dialog)
-    monkeypatch.setattr(upgrade, "read_rank", lambda g: g.rank)
     return SkillGame
 
 
@@ -144,6 +146,16 @@ def test_skill_to_7_reports_success(skill_game):
     g = skill_game(5)
     assert upgrade.skill_to(g, 7) == 7
     assert g.taps.count(upgrade.SKILL_CONFIRM) == 2
+
+
+def test_skill_to_7_rechecks_invalid_rank_without_confirming_again(skill_game):
+    from maapilot.crew import upgrade
+    g = skill_game(6)
+    g.ocr = lambda roi: [SimpleNamespace(text="RANK 7 升级" if g.rank == 7 else "RANK 6")]
+    g.find = lambda pattern, roi: None
+    with pytest.raises(upgrade.UpgradeError, match="skill rank now unread"):
+        upgrade.skill_to(g, 7)
+    assert g.taps.count(upgrade.SKILL_CONFIRM) == 1
 
 
 def test_skill_to_6_unchanged(skill_game):

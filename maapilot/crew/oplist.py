@@ -25,6 +25,8 @@ _DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "D": "0", "I": "1", "l": "1", "|
 FIRST_LEVEL_ROI = (26, 308, 54, 38)                 # 第一张卡左下角的等级数字（"LV"下面、黄圈里面）
 FIRST_LEVEL_READS = ((180, 2), (180, 3), (210, 2))  # (白字的阈值, 放大几倍)
 NAME_ROWS = [(0, 300, REF_W, 100), (0, 620, REF_W, 100)]  # OCR strips for the two card rows
+SINGLE_NAME_ROWS = [(x, y + 40, w, 40) for x, y, w, _ in NAME_ROWS]  # 单字名漏读时，避开技能图标
+SINGLE_NAME_MIN_SCORE = 0.9
 
 # 卡片约 132 宽、卡缝约 25；名字靠卡片右边对齐（名字右边 ≈ 卡片右边）。点卡片中间、立绘的高度
 CARD_TAP_DX, CARD_TAP_DY = 66, 150
@@ -71,11 +73,17 @@ def is_name(text: str, name: str) -> bool:
     return reading.matches(text, name, gamedata.operators())
 
 
-def _names_on_screen(g: Game, img=None) -> list[OcrHit]:
+def _names_on_screen(g: Game, img=None, *, target: str = "") -> list[OcrHit]:
     img = img if img is not None else g.screencap()
     hits = []
     for roi in NAME_ROWS:
         hits += g.ocr(roi, img)
+    if len(target) == 1 and not any(h.text.strip() == target for h in hits):
+        for roi in SINGLE_NAME_ROWS:
+            for h in g.ocr(roi, img):
+                if h.text.strip() == target and h.score >= SINGLE_NAME_MIN_SCORE:
+                    hits.append(h)
+                    return hits
     return hits
 
 
@@ -296,7 +304,7 @@ def _open_card(g: Game, name: str, hit: OcrHit) -> None:
             raise err
         if state != "list":
             break
-        hit = next((h for h in _names_on_screen(g, settle(g)) if is_name(h.text, name)), None)
+        hit = next((h for h in _names_on_screen(g, settle(g), target=name) if is_name(h.text, name)), None)
         if hit is None:
             break
     g.save("open_operator_fail")
@@ -343,7 +351,7 @@ def open_operator(g: Game, name: str, cls: str, sort_asc: bool = True, max_pages
     g.tap(1240, 38, delay=1.2)           # 收起 the sidebar so the last column is not clipped
     prev = None
     for _ in range(max_pages):
-        hits = _names_on_screen(g, settle(g))
+        hits = _names_on_screen(g, settle(g), target=name)
         names = [h.text for h in hits]
         hit = next((h for h in hits if is_name(h.text, name)), None)
         if hit is not None:
