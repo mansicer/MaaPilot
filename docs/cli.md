@@ -975,7 +975,7 @@ maa-cli 本体和 adb 由 MaaPilot 自己从官方发布下载，装在项目的
 `maapilot tools status`（只读）
 
 ```json
-{"dir": ".tools", "maa_cli_tested": ["0.7.5", "0.7.7"],
+{"dir": ".tools", "maa_cli_tested": ["0.7.5", "0.7.8"],
  "maa-cli": {"installed": "/…/.tools/maa-cli/maa", "version": "0.7.7", "using": "/opt/homebrew/bin/maa", "configured": "/opt/homebrew/bin/maa",
              "note": "config.yaml 的 tools.maa 写的是 /opt/homebrew/bin/maa，用的是它；要改用装好的，把 tools.maa 改成 maa"},
  "adb": {"installed": null, "version": null, "using": "adb", "configured": "adb"}}
