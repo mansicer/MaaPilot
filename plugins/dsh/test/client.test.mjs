@@ -94,7 +94,11 @@ test('panel summaries, command names, sanity', () => {
   const s = {at: '2026-12-12T11:00:00+08:00', current: 100, max: 130}
   assert.equal(T.sanityEst(s, now), 110)
   assert.equal(T.sanityNow(s, now), '约 110 / 130')
-  assert.equal(T.dayWord('2026-12-13T01:00:00+08:00', now), '明天')
+  // Days are the viewer's own calendar days: build the times in local time so the test holds in any time zone.
+  const noon = new Date(2026, 11, 12, 12).getTime()
+  assert.equal(T.dayWord(new Date(2026, 11, 13, 1).toISOString(), noon), '明天')
+  assert.equal(T.dayWord(new Date(2026, 11, 12, 23).toISOString(), noon), '今天')
+  assert.equal(T.dayWord(new Date(2026, 11, 11, 23).toISOString(), noon), '昨天')
 })
 
 test('cleanPanels drops malformed custom panels', () => {
