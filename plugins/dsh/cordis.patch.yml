@@ -1,0 +1,14 @@
+# dsh-maapilot: mounts MaaPilot's data API under /maapilot on DSH's own web server
+# (DSH login required) and draws the "游戏画面" tab in the right sidebar.
+# `launch` (optional): how the plugin starts `maapilot monitor` when it is not running. Put it in the
+# profile's own cordis.patch.yml as a row with id `maapilot` (that row replaces this one, so restate target):
+#
+#   launch:
+#     command: [C:/path/to/MaaPilot/.venv/Scripts/maapilot.exe, monitor, --idle-exit, "600"]
+#     cwd: C:/path/to/MaaPilot
+#     env: {}            # optional, merged over DSH's environment
+- insert:
+    - id: maapilot
+      name: dsh-maapilot
+      config:
+        target: http://127.0.0.1:8790

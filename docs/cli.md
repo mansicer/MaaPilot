@@ -78,6 +78,9 @@
 | `daily unschedule` | 否（删 v0.1 留下的 crontab 行 / Windows 任务） | 放行 |
 | `host status` / `host install <claude\|codex>` | 否（`install codex` 改 Codex 的用户设置） | 放行 |
 | `report show / latest / list / write` | 否 | 放行 |
+| `monitor [--host H] [--port P] [--fps N] [--idle-exit S] [--demo <文件夹>]` | 只读看板的数据后端（视频流 / 截图 / 状态），**不拿锁**；DSH 插件在侧栏「游戏画面」里按需启动它（agent 一般不用跑） | 放行 |
+| `panel add / list / remove` | 否（只写 `private/panels.json`：「游戏画面」下面用户要的面板） | 放行 |
+| `plugin install / remove / status dsh [--profile <名字>]` | 否（改 DSH 的配置文件夹，装 / 卸侧栏的「游戏画面」；要重启 DSH） | 放行 |
 
 权限规则是 `maapilot` 整个放行、只列例外，表里没列的新命令也放行。
 "放行"的命令不弹确认；"询问"的（`guard allow`，还有开发用的 `dev`）每次都弹宿主的确认（Claude Code 的 `ask`、Codex 的 `prompt`）。
@@ -1204,6 +1207,67 @@ Codex 看 `$CODEX_HOME/config.toml` 的 `[projects."<路径>"] trust_level`（�
 | `codex_config_unreadable` | 5 | Codex 的 config.toml 读不了（TOML 写错） |
 | `codex_untrusted` | 2 | 用户在 Codex 里明确没信任这个文件夹 |
 
+## monitor —— 只读看板的数据后端（DSH「游戏画面」用）
+
+`maapilot monitor` 在本机起一个只给数据的服务（默认 `http://127.0.0.1:8790/`），不出网页；DSH 的 MaaPilot 插件（`plugins/dsh`）从这里取数据、画「游戏画面」面板，
+打开标签时由插件按需启动（带 `--idle-exit 600`），所以 agent 一般不用跑它。只读：不点、不改任何东西，不拿锁。
+
+- `GET /api/state`：正在用模拟器的命令、日常、进行中的目标（带按快照算的进度：完成度、还差哪几项、材料还差几种）、最近的命令、画面来源，
+  和面板最上面的提示条 `alerts`（要处理的事：对账停机、日常停下交回、日常没收尾、项目文件夹权限被改；该知道的事：3 天内到期的目标、
+  还没跟用户说的官方消息和新版本）（JSON）。目标进度里快照读不到的项（例如专精）列在 `unknown`，面板写「还没读到」：在游戏里读一次该干员的练度就有了。
+- `GET /api/events`：推送（Server-Sent Events）：`state`、`panels` 两种事件，内容同上下两条；连上时各发一次，之后变了才发。
+- `GET /api/panels`：面板的数据：内置的理智与剿灭、官方活动（没有数据的是 `null`），加上 `panel add` 建的面板，每行的值已经排好版（取不到是 `null`，面板上显示「暂无数据」）。
+  面板显示哪些、什么顺序、收起没有，记在用户浏览器里，这里不管。
+- `GET /api/screen.jpg`：最新一帧截图；`GET /api/stream`：实时视频流（H.264），开不了时 503，面板退回截图。
+- `--fps N`：视频每秒几帧（默认 30；`0` 只截图）。`--idle-exit S`：这么多秒没人访问就自己停（默认 0，不停）。
+  `--host`：默认只监听本机。`--demo <文件夹>`：不连模拟器，循环播放文件夹里的截图。
+- `config.yaml` 里的模拟器地址改了（换模拟器、重新 setup），几秒内画面和视频改连新的，不用重启。
+- 第一次用视频时会联网下载一个小组件到 `.tools/scrcpy/`。同一个端口只能开一个：第二个返回 `port_busy`（退出码 2）。退出后 `data`：`{url, stopped, ran_s}`。
+
+## panel —— 「游戏画面」下面的面板（不碰模拟器）
+
+DSH 侧栏「游戏画面」下面的面板，除了内置的（日常、进行中的目标、最近操作、理智与剿灭、官方活动），用户还能让你建一个：
+`panel add` 把定义写进 `private/panels.json`，面板上每一行的值由程序从下面这几种现成的数据里取（只读；不能写别的）。新建的面板自动出现在用户的面板最下面。
+
+| 命令 | 做什么 |
+|---|---|
+| `panel add --title <标题> --row "<名字>=<数据>" [--row …] [--ask "<一句话>"] [--id <编号>]` | 加一个面板。`--title` 最多 12 个字；`--row` 写 1–8 次，名字最多 8 个字；`--ask` 是用户点面板上的提问按钮时填进输入框的一句话（最多 60 个字，可不写）。同编号（`--id`）或同标题的面板已经有了就改它。最多 12 个面板。`data`：`{panel: {id, title, rows: [{label, source, value}], ask}, replaced, count}` |
+| `panel list` | 现有的面板、每行现在的值，和能用的数据（`sources`） |
+| `panel remove <编号>` | 删掉一个面板（用户在面板上点「移除」只是在他自己的浏览器里不显示，不删定义） |
+
+每行的 `<数据>`（`value` 是面板上显示的那句话；取不到是 `null`，面板显示「暂无数据」）：
+
+| 数据 | 显示 |
+|---|---|
+| `sanity` | 理智：按上次读到的数每 6 分钟加 1 推算，`约 89/130，今天 14:32 回满` / `130/130，已回满` |
+| `annihilation` | 本周剿灭：`本周 800/1800 合成玉` / `本周已拿满（1800/1800 合成玉）` / `本周还没打` |
+| `daily` | 上一次日常：`今天 04:40，已完成` / `今天 04:40，有 2 项没做成` / `正在进行` / `跑完了，还没收尾` |
+| `goal:<目标标题>` | 目标的状态：`进行中` / `进行中，剩 3 天` / `暂停` / `已到期`；已经挪进 goals-done.md 的是 `已完成` / `已放弃`。标题写完整的或唯一的开头 |
+| `goal-note:<目标标题>` | 目标"分解与进展"里最新的一条（去掉开头的日期，最多 40 个字） |
+| `depot:<物品名>` | 仓库里有多少（上一次读仓库的数）：`8` / `315.6 万`；仓库识别认得、没读到的是 `0`，认不了的（合成玉之类）是 `null` |
+| `operator:<干员名>` | 练度：`精2 80级，技能 7 级，三技能专三`（技能、专精读不到就不写） |
+
+退出码：0 成功；2 写错了（`error.code`：`bad_row`、`unknown_source`、`missing_arg`、`unexpected_arg`、`unknown_item`、`unknown_operator`、`unknown_goal`、
+`bad_title`、`title_too_long`、`label_too_long`、`ask_too_long`、`bad_id`、`no_rows`、`too_many_rows`、`too_many_panels`、`unknown_panel`；`hint` 列出能用的数据）；
+1 `panels_unreadable`（`private/panels.json` 坏了，删掉重新加）。
+
+
+## plugin —— 把「游戏画面」装进 DSH（不碰模拟器）
+
+改 DSH 配置文件夹（`$DSH_HOME/profiles/<名字>/`，默认 `~/.dsh`）里的三处：`package.json` 链接插件 `plugins/dsh`，`node_modules/dsh-maapilot` 指向它，
+`cordis.patch.yml` 里一段 `id: maapilot` 写后端的启动命令（这个文件夹的 Python 跑 `maapilot monitor --idle-exit 600`）。路径都按跑命令的 MaaPilot 文件夹来定。
+改之前每个文件备份成 `<文件>.bak-<时间>-maapilot`，只动 MaaPilot 这几处；重复跑结果一样。不重启 DSH。改 DSH 的配置，跑之前先问用户。
+
+核对不跑 DSH，照 DSH 合并配置的办法读文件算一遍（桌面版的配置也能核对）：`cordis.yml` 上依次叠每个 bundle 包自己的补丁、配置的 `cordis.patch.yml`、DSH 文件夹的 `cordis.patch.yml`，
+看合并后是不是恰好一条 `id: maapilot`、带启动设置、没被停用；`cordis.patch.yml` 里是不是恰好一条顶层的 `maapilot`（不在 `insert:` 下面）、没被 DSH 跳过（`name` 对不上、插件包没加载）、
+没被后面的层盖掉；启动目录是这个文件夹，目标地址和后端启动的端口对得上。DSH 自带的 bundle 包从命令行版 DSH（PATH 上的 `dsh`）里读，读不到的列在 `unread`（只是没法查它们有没有同名条目，不算问题）。
+核对不了的：DSH 启动时用 `--patch` 另加的层、`!!js` 表达式算出来的值、插件包因为 DSH 版本不合（`engines.dsh`）被跳过。
+
+| 命令 | 说明 |
+|---|---|
+| `plugin install dsh [--profile <名字>] [--port P] [--home <DSH 文件夹>] [--no-check]` | 装进所有带界面的配置（没有界面的 headless 跳过；`--profile` 可写多次）。装完按上面的办法核对；`dsh --profile <名字> --dump-config` 跑得了的配置再用它对一遍只有一条带启动设置的 `maapilot`（桌面版的配置它不给读，只按文件核对）。`--no-check` 不核对。`data`：`{profiles: [{profile, changed, check, checked, unread}], restart, root, lines}`；`check` 是哪里不对（`null`：没问题），`checked` 是怎么核对的（`"dump+files"` / `"files"`，`--no-check` 时 `null`）；`restart` 是要重启 DSH 的配置 |
+| `plugin remove dsh [--profile <名字>] [--home …]` | 从配置里删掉这三处（默认所有配置；不动 `plugins/dsh` 本身）。`data`：`{profiles, restart, lines}` |
+| `plugin status dsh [--home …]` | 每个配置装了没有、插件和后端是不是指向这个文件夹，并按上面的办法核对合并后的配置（只读文件，不跑 DSH）：`data.profiles[]`：`{profile, ui, installed, ok, problems, cwd, unread}` |
 ## private/ 文件
 
 `private/` 不入库，由程序和 setup 创建。`MAAPILOT_PRIVATE` 环境变量可以指到别处（测试用）。
@@ -1225,6 +1289,7 @@ private/
   debug/             MaaFramework 调试输出、快捷操作失败时的截图
   guard/             snapshot.json  allowances.jsonl  stop.json  dirty.json
   feedback/          反馈草稿和发过的反馈：<编号>/bundle/ 是要上传的全部内容，<编号>/state.json 是本机的记录（不上传）；agent 写的会话经过也先放这里
+  panels.json        「游戏画面」下面 agent 建的面板（panel add / remove）
   memory/            用户偏好（MEMORY.md 是目录；.imported-from-claude 是从 Claude Code 自动记忆搬过一次的记号；.last-tidy 是上次整理的时间）
   maa-config/        本项目的 maa-cli 配置目录（MAA_CONFIG_DIR）：cli.toml  profiles/default.toml  tasks/maapilot-*.toml
   lock.json          模拟器锁

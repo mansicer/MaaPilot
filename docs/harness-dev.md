@@ -113,6 +113,23 @@
 
 - 11-09（DSH 0.2.2-rc.1，Windows PowerShell 5.1，没装 pwsh 7）：在项目文件夹里跑一次 headless，会话记录里 `AGENTS.md` 全文注入（`CLAUDE.md` 也注入了），10 个 maapilot skills 都加载了，默认模型 `deepseek-flash`。
   `dsh web` 卡在"预览版说明"弹窗（点继续报保存不了确认状态，重启也一样）；命令行版不共用桌面版的 DeepSeek 账号登录。
+- 12-11（DSH 0.2.3-alpha.4）：`dsh web` 不再卡弹窗、能正常用；模型下拉框里有"DeepSeek 账号"一组，网页版也能用 DeepSeek 账号登录。
+- 12-12（DSH 0.2.3-alpha.4，Windows，MuMu）：「游戏画面」插件（`plugins/dsh`）在桌面版和网页版都装上、打开标签自动启动 `maapilot monitor`；
+  视频约 28–30 帧/秒，切走标签后不再发请求，DSH 退出时后端跟着停。插件的界面代码（`lib/client.js`）、profile 的 `cordis.patch.yml` 改了会热更新；
+  服务端代码（`lib/index.js`）和装、卸插件要重启 DSH。
+- 12-12（同上）：`maapilot plugin install / remove / status dsh` 在隔离的 DSH_HOME 里装、卸、再装，各重启一次 DSH 核对：装上后打开标签自动起后端、画面和面板正常；
+  卸掉后插件不加载、后端不起，之前开着的标签显示「这类内容还没有可用的查看方式」（DSH 记着标签，关掉即可）。
+  `cordis.patch.yml` 里有 DSH 自己的 `!!js` 标签，普通 YAML 读法读不了；`dsh --profile desktop --dump-config` 报 `managed exclusively by the Electron application`，桌面版的配置命令行核对不了。
+- 12-12（同上）：「游戏画面」四种排法都在 DSH 网页版里看过：高（面板在画面下面）、宽而矮（面板在画面右边）、都不够（画面缩小、下面留 160 像素给面板）、
+  太小（只有画面，要处理的事在画面右上角一个红色标签里）。DSH 窗口变窄时会把左栏收成浮层，标签的尺寸跟着变，量尺寸要等布局稳定。
+  提示条、目标进度用一份临时的 `MAAPILOT_PRIVATE`（造了一次停在基建的日常）配 `monitor --demo` 看的，没动真的 private/。
+- 12-14（同上）：推送在 DSH 网页版里是通的（经插件的代理）：打开标签后 `/api/state`、`/api/panels` 各只请求一次，之后靠 `/api/events`。
+  测试时停掉后端，插件几秒内就把它重新拉起来、画面接上，「留着最后一帧」那个状态一闪而过，现场看不清：这类状态用
+  `tests/test_dsh_e2e.py`（假的 DSH 外壳 + Playwright）看，真实 DSH 里只看视频和代理。
+  `plugin status dsh` 不再靠 `dsh --dump-config`：按 DSH 的合并规则读配置文件核对，桌面版那份也核对得了；
+  用真实的 web、desktop 配置的副本和 dump-config 逐条对过，226 条一致。
+- 12-16（DSH 0.3.0-rc.2，Windows，网页版，隔离的 DSH_HOME）：插件声明的版本范围（`engines.dsh`）不含当前 DSH 时，DSH 直接跳过这个插件（标签不出现，日志里一行 skipping profile bundle）。
+  范围放宽到 `<0.4.0` 后在 0.3.0-rc.2 上实测：右侧栏有「游戏画面」、实时画面 30 帧/秒、面板和定时信息正常、推送（`/api/events`）能收到。DSH 出 0.4 时要重新测一遍再放宽。
 - 待实测（桌面版）：
   - 桌面版的真实对话里 `/maapilot-setup` 能不能直接用；
   - PowerShell 里 `.venv\Scripts\maapilot.exe` 能直接跑、中文输出不乱码；

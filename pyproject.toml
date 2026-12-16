@@ -20,6 +20,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest==9.1.1", "ruff==0.17.6", "mypy==2.4.1", "types-PyYAML", "types-psutil"]
+# 浏览器里的界面测试（tests/test_dsh_e2e.py）；不装就跳过。浏览器用本机的 Edge / Chrome，或 playwright install chromium
+e2e = ["playwright==1.66.0"]
 
 [project.scripts]
 maapilot = "maapilot.cli:main"

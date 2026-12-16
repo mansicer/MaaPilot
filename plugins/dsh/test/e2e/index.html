@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- A stand-in for DSH's page, for tests/test_dsh_e2e.py: just enough of the host to draw the "游戏画面" tab of
+     ../../lib/client.js in a box of a given size. Served by fake_dsh.py (never opened from disk).
+     Query: ?w=400&h=1000 (box size), ?draft=0 (a host without a composer: no inputActions).
+     The script is inline on purpose: `node --test test/` would try to run a .js file under test/. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>fake DSH</title>
+<style>
+:root{--dsw-alias-label-primary:#e6ebf5;--dsw-alias-label-tertiary:#8a93a6;--dsw-alias-bg-base:#11151d;--dsw-alias-bg-layer-1:#1a2030;
+  --dsw-alias-border-l2:#2c3446;--dsw-alias-brand:#4d6bfe;--dsw-radius-sm:6px;--dsw-font-xs-13:13px/1.5 system-ui,sans-serif}
+html,body{margin:0;background:#0b0f17;color:#e6ebf5;font:13px/1.5 system-ui,sans-serif}
+#tabs{height:28px;display:flex;align-items:center;padding:0 8px}
+#tab-title{display:flex;align-items:center}
+#host{position:relative;display:flex;flex-direction:column;overflow:hidden;outline:1px solid #2c3446}
+#composer-box{display:flex;gap:8px;padding:8px}
+#composer{width:360px;height:60px}
+</style>
+</head>
+<body>
+<div id="tabs"><span id="tab-title"></span></div>
+<div id="host"></div>
+<div id="composer-box"><textarea id="composer" aria-label="composer"></textarea><button id="send" type="button">发送</button></div>
+<script>
+// DSH's runtime module format: every served file calls window.__ModuleLoader__.load({id, chunk?, factory, provides?}).
+(()=>{
+  const defs=new Map(),made=new Map(),key=(id,chunk)=>id+`|`+(chunk||``);
+  const provided={};   // bare module name → [package id, chunk]
+  const instantiate=(id,chunk)=>{
+    const k=key(id,chunk);
+    if(made.has(k))return made.get(k);
+    const def=defs.get(k);
+    if(!def)throw new Error(`fake DSH: module not loaded: ${k}`);
+    const req=name=>{
+      if(name.startsWith(`./`))return instantiate(id,name.slice(2));
+      if(provided[name])return instantiate(...provided[name]);
+      if(defs.has(key(name)))return instantiate(name);
+      throw new Error(`fake DSH: unexpected require ${name}`);
+    };
+    const m=def.factory(req);made.set(k,m);return m;
+  };
+  window.__ModuleLoader__={load(def){defs.set(key(def.id,def.chunk),def)}};
+  window.__fakeModules={instantiate,provided,defs};
+})();
+</script>
+<!-- React, as DSH itself ships it (the chunks of @deepseek-ai/dsh-client-ui-react, same module format), then the plugin. -->
+<script src="/react/client.rolldown-runtime.js"></script>
+<script src="/react/client.react.js"></script>
+<script src="/react/client.react-dom.js"></script>
+<script src="/react/client.react-dom-client.js"></script>
+<script src="/plugin/client.js"></script>
+<script>
+(()=>{
+  const shell=window.__shell={ready:false,errors:[],sent:[],focused:0,tabs:[],slots:{},effects:[]};
+  window.addEventListener(`error`,e=>shell.errors.push(String(e.message||e.error)));
+  window.addEventListener(`unhandledrejection`,e=>shell.errors.push(String(e.reason)));
+  const {instantiate,provided}=window.__fakeModules;
+  const UI=`@deepseek-ai/dsh-client-ui-react`;
+  provided[`react`]=[UI,`client.react.js`];
+  provided[`react-dom`]=[UI,`client.react-dom.js`];
+  provided[`react-dom/client`]=[UI,`client.react-dom-client.js`];
+  const React=instantiate(...provided[`react`]),ReactDOM=instantiate(...provided[`react-dom/client`]);
+  const plugin=instantiate(`dsh-maapilot`);
+  const q=new URLSearchParams(location.search);
+
+  // The Session's composer: a draft store behind the tab's standard `inputActions` / `useInput`, shown in a textarea.
+  const input={state:{draft:``,phase:`plain`,occurrences:[]},subs:new Set()};
+  const setInput=patch=>{input.state=Object.assign({},input.state,patch);input.subs.forEach(f=>f())};
+  const subscribe=f=>{input.subs.add(f);return()=>input.subs.delete(f)};
+  const useInput=select=>React.useSyncExternalStore(subscribe,()=>select(input.state));
+  const inputActions={setDraft(text){setInput({draft:String(text)})}};
+  const box=document.getElementById(`composer`);
+  subscribe(()=>{if(box.value!==input.state.draft)box.value=input.state.draft});
+  box.addEventListener(`input`,()=>setInput({draft:box.value}));
+  document.getElementById(`send`).addEventListener(`click`,()=>{shell.sent.push(input.state.draft);setInput({draft:``})});
+  shell.setInput=setInput;
+  shell.input=()=>input.state;
+
+  // The services client.js asks for (`inject`), plus `sessions` for focusing the composer.
+  const ctx={
+    effect(fn,label){const dispose=fn();shell.effects.push({label,dispose});return dispose},
+    sidebarRightTabs:{register(def){shell.tabs.push(def);return()=>{shell.tabs=shell.tabs.filter(t=>t!==def)}}},
+    slots:{
+      inject(name,fn){return fn()},
+      register(meta,component){shell.slots[meta.name]={key:meta.key,component};return()=>{delete shell.slots[meta.name]}},
+    },
+    get(name){
+      if(name!==`sessions`)return void 0;
+      return{binding:()=>({ctx:{get:n=>n===`conversation`?{input:{for:()=>({focus(){shell.focused++;box.focus()}})}}:void 0}})};
+    },
+  };
+  shell.missing=(plugin.inject||[]).filter(n=>!ctx[n]);
+  plugin.apply(ctx);
+
+  const host=document.getElementById(`host`);
+  shell.resize=(w,h)=>{host.style.width=w+`px`;host.style.height=h+`px`};
+  shell.resize(Number(q.get(`w`))||420,Number(q.get(`h`))||900);
+  const tab=shell.tabs.find(t=>t.kind===plugin.MAAPILOT_KIND);
+  const body=shell.slots[`sidebar.right.pane.tab`],title=shell.slots[`sidebar.right.pane.tab.title`];
+  shell.tab=tab?{id:tab.id,kind:tab.kind,title:tab.title()}:null;
+  if(tab&&title)ReactDOM.createRoot(document.getElementById(`tab-title`))
+    .render(React.createElement(title.component,{useTabInfo:()=>({tab:{id:`t1`,kind:tab.kind,title:tab.title()}})}));
+  if(tab&&body){
+    const props={sessionId:`session-1`,useInput};
+    if(q.get(`draft`)!==`0`)props.inputActions=inputActions;
+    const root=ReactDOM.createRoot(host);
+    root.render(React.createElement(body.component,props));
+    shell.unmount=()=>{root.unmount();shell.effects.forEach(e=>{if(typeof e.dispose===`function`)e.dispose()})};
+  }
+  shell.ready=true;
+})();
+</script>
+</body>
+</html>
