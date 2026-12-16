@@ -24,13 +24,21 @@ from maapilot.oscompat import MACOS, WINDOWS
 
 # (最低能用的 maa-cli 版本, 最近一次实测过的版本)。doctor 低于前一个不通过。后一个不是上限（用户 11-22 定：不设上限，
 # 跟 maa-cli 的最新正式版，新功能才用得上）：只在查不到最新版时拿来装（它的哈希写在下面，不用联网）。
-MAA_CLI_TESTED = ("0.7.5", "0.7.7")
+MAA_CLI_TESTED = ("0.7.5", "0.7.8")
 MAA_CLI_URL = ("https://github.com/MaaAssistantArknights/maa-cli/releases/download/"
                "v{v}/maa_cli-v{v}-{triple}.{ext}")
 MAA_CLI_REPO = "MaaAssistantArknights/maa-cli"
 # 发布包的 sha256（GitHub 发布信息里每个文件的 digest）：{版本: {三元组: sha256}}。装表里的版本不用联网查哈希；
 # 改 MAA_CLI_TESTED[1] 时把新版本的加进来（tests/test_toolchain.py 会查）。别的版本装的时候去发布信息里查。
 MAA_CLI_SHA256 = {
+    "0.7.8": {
+        "aarch64-apple-darwin": "5adaea05f12fc5119be5cba501423790d495f3064d0200703bc4651727c308e6",
+        "x86_64-apple-darwin": "41cedf3893be7195b7b710d2b9f67d59a4efaaed73707184c2f9029d5a4edcd7",
+        "aarch64-pc-windows-msvc": "3fecf0f340eed2185bc44e1b56e1c50ff52ef466be103a79f06785da818a5755",
+        "x86_64-pc-windows-msvc": "46031656d7455f92a77396fe6119483c45d1f2472443b29f7cff89b29a720ceb",
+        "aarch64-unknown-linux-gnu": "7aadb2ee402694c5c9f7ff0d391d546f2e71e02e32f0d545ad4a18df3e4510b4",
+        "x86_64-unknown-linux-gnu": "8ac10686a36bd227cd7b2f2625652cb8bbcf2b9ea001fc88d788030fedb05fbf",
+    },
     "0.7.7": {
         "aarch64-apple-darwin": "b12ddd6deda6f811b9dd6c73b2341cbfaf6e31c481b4bfc550ce330580b007af",
         "x86_64-apple-darwin": "3739d14b02741d9c2d8609d04f609109c8bb59533fabccc1ac54466fca5809f9",
