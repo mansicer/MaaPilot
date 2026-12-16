@@ -128,6 +128,8 @@
   `tests/test_dsh_e2e.py`（假的 DSH 外壳 + Playwright）看，真实 DSH 里只看视频和代理。
   `plugin status dsh` 不再靠 `dsh --dump-config`：按 DSH 的合并规则读配置文件核对，桌面版那份也核对得了；
   用真实的 web、desktop 配置的副本和 dump-config 逐条对过，226 条一致。
+- 12-16（DSH 0.3.0-rc.2，Windows，网页版，隔离的 DSH_HOME）：插件声明的版本范围（`engines.dsh`）不含当前 DSH 时，DSH 直接跳过这个插件（标签不出现，日志里一行 skipping profile bundle）。
+  范围放宽到 `<0.4.0` 后在 0.3.0-rc.2 上实测：右侧栏有「游戏画面」、实时画面 30 帧/秒、面板和定时信息正常、推送（`/api/events`）能收到。DSH 出 0.4 时要重新测一遍再放宽。
 - 待实测（桌面版）：
   - 桌面版的真实对话里 `/maapilot-setup` 能不能直接用；
   - PowerShell 里 `.venv\Scripts\maapilot.exe` 能直接跑、中文输出不乱码；
