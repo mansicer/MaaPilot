@@ -12,6 +12,7 @@ import json
 from functools import lru_cache
 
 from maapilot import paths
+from maapilot.knowledge._json import cached_json, read_json, version
 from maapilot.knowledge.gamedata import UnknownNameError, _items   # noqa: F401 - crew/craft.py 用 recipes.UnknownNameError
 from maapilot.knowledge.items import display_name, resolve_item
 
@@ -29,9 +30,14 @@ def _tier(item_id: str) -> int | None:
     return int(it["rarity"].split("_")[1])
 
 
+def _building_data() -> dict:
+    """共享的只读基建表。"""
+    return cached_json(paths.DATA / "building_data.json")
+
+
 def build_from_building_data() -> dict[str, dict]:
     """building_data.json -> {item_id: recipe}。同一物品有多条配方时保留房间等级要求最低的那条。"""
-    bd = json.load(open(paths.DATA / "building_data.json", encoding="utf-8"))
+    bd = _building_data()
     out: dict[str, dict] = {}
     for table, station in STATIONS.items():
         for f in bd.get(table, {}).values():
@@ -73,7 +79,7 @@ def write_recipes_json() -> paths.Path:
 def _recipes() -> dict[str, dict]:
     p = paths.DATA / "recipes.json"
     if p.exists():
-        data = json.load(open(p, encoding="utf-8"))
+        data = read_json(p)
         if data and all(isinstance(v, dict) and "station" in v for v in data.values()):
             return data
     return build_from_building_data()               # 没生成过（或旧格式）：直接从 building_data 算
@@ -91,7 +97,8 @@ def is_craftable(id_or_name: str) -> bool:
 @lru_cache(maxsize=1)
 def _drops() -> dict[str, list[str]]:
     """item_id -> 常驻主掉落关 stageId 列表（stage_table 顺序）。"""
-    st = json.load(open(paths.DATA / "stage_table.json", encoding="utf-8"))["stages"]
+    from maapilot.knowledge.stages import _stage_table
+    st = _stage_table()
     out: dict[str, list[str]] = {}
     for sid, s in st.items():
         if s.get("stageType") not in _OBTAIN_STAGE_TYPES or "#" in sid or sid.startswith(("easy_", "tough_")):
@@ -150,8 +157,8 @@ def manufacture_by_id() -> dict[str, dict]:
 
 
 @lru_cache(maxsize=1)
-def _manufacture_seconds() -> dict[str, int]:
-    bd = json.load(open(paths.DATA / "building_data.json", encoding="utf-8"))
+def _manufacture_seconds(path: paths.Path, stamp: tuple[int, int, int]) -> dict[str, int]:
+    bd = cached_json(path)
     return {str(f["itemId"]): int(f.get("costPoint") or 0) for f in bd.get("manufactFormulas", {}).values()
             if f.get("formulaType") == "F_ASC"}
 
@@ -159,7 +166,8 @@ def _manufacture_seconds() -> dict[str, int]:
 def manufacture_seconds(item_id: str) -> int | None:
     """制造站造一个的基准耗时（秒，`manufactFormulas.costPoint`，生产力 100%）；不是制造站双芯片 → None。
     双芯片现在是 1 秒（"相见欢"版本起），所以一次运行里就能造完、收取、改回原产物（D135）。"""
-    return _manufacture_seconds().get(str(item_id))
+    path = paths.DATA / "building_data.json"
+    return _manufacture_seconds(path, version(path)).get(str(item_id))
 
 
 def goal_recipes(shop_recipes: dict[str, dict] | None = None) -> dict[str, dict]:

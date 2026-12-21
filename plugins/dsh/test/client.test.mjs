@@ -152,3 +152,16 @@ test('shotWanted keeps the last real picture when the emulator goes away', () =>
   assert.equal(T.liveSource('demo'), true)
   assert.equal(T.liveSource('file'), false)
 })
+
+test('packet reader handles split headers, split payloads, empty frames and oversized lengths', () => {
+  const packets = T.videoPackets
+  const data = Uint8Array.of(0,0,0,3,0, 9,8,7, 0,0,0,0,1, 0,0,0,2,2, 6,5)
+  for (let step=1; step<=data.length; step++) {
+    const feed = packets(), result = []
+    for (let i=0; i<data.length; i+=step) {
+      for (const [kind,bytes] of feed(data.subarray(i,i+step))) result.push([kind,...bytes])
+    }
+    assert.deepEqual(result, [[0,9,8,7],[1],[2,6,5]])
+  }
+  assert.deepEqual([...packets()(Uint8Array.of(0,128,0,1,2))], [null])
+})

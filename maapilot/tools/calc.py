@@ -396,10 +396,9 @@ def items_out_all(items: dict) -> list[dict]:
 
 def _mood() -> dict[str, float]:
     """加工站每合成一次的心情消耗（building_data 的 apCost ÷ 360000）。"""
-    import json
-    from maapilot import paths
+    from maapilot.knowledge import recipes
     try:
-        bd = json.load(open(paths.DATA / "building_data.json", encoding="utf-8"))
+        bd = recipes._building_data()
     except (OSError, ValueError):
         return {}
     out: dict[str, float] = {}
