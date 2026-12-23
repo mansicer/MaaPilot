@@ -351,24 +351,37 @@ def bundle_files(d: Path) -> list[Path]:
     return [b / n for n in sorted(names) if (b / n).is_file() and not (b / n).is_symlink()] + shots
 
 
-def digest(d: Path) -> str:
-    """要上传的内容的指纹：文件名和每个文件的内容。给用户看过哪一版，`send` 就只发哪一版。"""
+def _snapshot(d: Path) -> tuple[tuple[str, bytes], ...]:
+    """一次读出允许上传的文件名和字节；后续校验、打包、清单都使用同一组数据。"""
+    return tuple((p.relative_to(d / "bundle").as_posix(), p.read_bytes()) for p in bundle_files(d))
+
+
+def _digest(snapshot: tuple[tuple[str, bytes], ...]) -> str:
     h = hashlib.sha256()
-    for p in bundle_files(d):
-        h.update(p.relative_to(d / "bundle").as_posix().encode() + b"\0")
-        h.update(hashlib.sha256(p.read_bytes()).digest())
+    for name, content in snapshot:
+        h.update(name.encode() + b"\0")
+        h.update(hashlib.sha256(content).digest())
     return h.hexdigest()[:16]
+
+
+def digest(d: Path) -> str:
+    """要上传的内容的指纹：文件名和每个文件的内容。"""
+    return _digest(_snapshot(d))
+
+
+def _pack(snapshot: tuple[tuple[str, bytes], ...]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, content in snapshot:
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, content)
+    return buf.getvalue()
 
 
 def pack(d: Path) -> bytes:
     """bundle/ 打成 zip（文件时间固定：同样的内容打出同样的包）。"""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in bundle_files(d):
-            info = zipfile.ZipInfo(p.relative_to(d / "bundle").as_posix(), date_time=(2026, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(info, p.read_bytes())
-    return buf.getvalue()
+    return _pack(_snapshot(d))
 
 
 def _write_bundle(d: Path, info: dict, texts: dict[str, str | None], masks: list[str]) -> Scrubber:
@@ -642,7 +655,8 @@ def cmd_send(args) -> dict:
     if run:                                             # 定时日常时用户多半不在：这时的"同意"不算数
         raise CliError("needs_user", f"日常 {run} 还在进行（在跑或没收尾），反馈现在不发", exit=NEEDS_USER,
                        hint="草稿留着；等这次日常 daily done 收尾后，用户在对话里看过、同意了再发")
-    now = digest(d)
+    snapshot = _snapshot(d)
+    now = _digest(snapshot)
     if args.digest != now:
         raise CliError("draft_changed", "草稿和给用户看过的那一版不一样了，没有发", exit=BAD_REQUEST,
                        hint=f"maapilot feedback show {args.id}，把现在的内容重新给用户看，同意后带新的 --digest 再发",
@@ -651,16 +665,15 @@ def cmd_send(args) -> dict:
     if age is not None and age > MAX_AGE_H:             # 服务器按编号里的日期拒收，重试多少次都一样
         raise CliError("draft_expired", f"这份草稿是 {int(age // 24)} 天前起草的，放太久服务器不收了", exit=BAD_REQUEST,
                        hint=REDRAFT)
-    bundle = pack(d)
+    bundle = _pack(snapshot)
     if len(bundle) > MAX_BYTES:
         raise CliError("too_big", f"要上传的包有 {len(bundle)} 字节，最多 {MAX_BYTES}", exit=BAD_REQUEST,
                        hint="去掉截图或原始会话记录（maapilot feedback redact --remove …），重新给用户看过再发")
-    info = _info(d)
+    info = json.loads(dict(snapshot)[INFO])
     manifest = {"schema": SCHEMA, "id": st["id"], "created_at": st.get("created_at"), "category": info.get("category"),
                 "maapilot": version.info().get("version"), "digest": now, "bytes": len(bundle),
                 "preview": " ".join(str(info.get("text") or "").split())[:PREVIEW_CHARS],    # 给开发者的通知用（脱敏后的原话开头）
-                "sha256": hashlib.sha256(bundle).hexdigest(), "files": [p.relative_to(d / "bundle").as_posix()
-                                                                        for p in bundle_files(d)]}
+                "sha256": hashlib.sha256(bundle).hexdigest(), "files": [name for name, _ in snapshot]}
     if info.get("area"):                                # 没写就不带（旧的服务器不认这个字段）
         manifest["area"] = info["area"]
     body, ctype = multipart(manifest, bundle)
