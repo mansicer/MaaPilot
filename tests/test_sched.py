@@ -18,8 +18,12 @@ def backend(monkeypatch):
     return sched.SchTasksBackend(Mock())
 
 
-@pytest.mark.parametrize("error", [MISSING, "错误: 系统找不到指定的文件。\r\r\n".encode("gbk")])
-def test_absent_folder_skips_full_query(backend, error):
+@pytest.mark.parametrize(("error", "codepage"), [
+    (MISSING, "cp437"),
+    ("错误: 系统找不到指定的文件。\r\r\n".encode("gbk"), "cp936"),
+])
+def test_absent_folder_skips_full_query(backend, error, codepage, monkeypatch):
+    monkeypatch.setattr(sched, "_oem_encoding", lambda: codepage)
     backend.run.return_value = (1, b"", error)
     assert backend.read() == []
     backend.run.assert_called_once_with([backend.program(), "/Query", "/TN", sched.FOLDER, "/FO", "CSV", "/NH"], None, backend.TIMEOUT)
