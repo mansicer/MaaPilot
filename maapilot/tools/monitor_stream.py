@@ -296,12 +296,15 @@ class Streamer:
                 raise StreamError(f"同时看视频流的最多 {MAX_VIEWERS} 个")
             v = Viewer()
             running = self._thread is not None
-            if running and self._config is not None and isinstance(self._gop, list) and self._gop:
-                for f in (self._config, *self._gop):
-                    v.q.put(f)
-            elif running and self._gop is False:
+            if running and self._gop is False:
                 self._restart = True
-            # 其余情况（这一路刚开、关键帧还没到）：等着，关键帧来了一起收到
+            elif running and self._config is not None:
+                # CONFIG 可能已到、KEY 还未到：先补上配置，后续关键帧才能解码。
+                v.q.put(self._config)
+                if isinstance(self._gop, list):
+                    for f in self._gop:
+                        v.q.put(f)
+            # 这一路刚开、还没有配置帧：等着，配置和关键帧来了一起收到
             self._viewers.add(v)
             if not running:
                 self._thread = threading.Thread(target=self._run, name="monitor-stream", daemon=True)
