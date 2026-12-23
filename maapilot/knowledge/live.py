@@ -1,7 +1,7 @@
 """统计数据层（见 docs/concepts/knowledge.md#统计数据层，决策 D121）：企鹅物流的关卡与掉率、一图流的物品价值，缓存在 data/live/。
 
-缓存存接口原样的 JSON（`penguin-<服务器>-stages.json`、`penguin-<服务器>-matrix.json`、`yituliu-values.json`），
-`data/live/manifest.json` 记每个文件的 `{fetched_at, source_url, ok, error, attempted_at}`；`load()` 读缓存时才规范化。
+每个数据源以一个原子快照保存原始 JSON（`penguin-<服务器>-snapshot.jsonl` 包含两份企鹅数据、`yituliu-snapshot.jsonl` 包含价值），
+第一行是成功拉取的时间戳，第二行是原始响应；`manifest.json` 记尝试结果。仍能读取旧版的分立缓存；`load()` 读时才规范化。
 联网只发生在 `fetch_*()`；`sync()` 永不抛异常，失败时旧缓存原样保留。不碰模拟器、不读 private/。
 
 企鹅物流数据以 CC BY-NC 4.0 发布（https://penguin-stats.io）：只在用户本机缓存，不随仓库分发。
@@ -9,12 +9,14 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 from maapilot import paths
+from maapilot.oscompat import fs
 from maapilot.knowledge import sources
 from maapilot.knowledge.sources import UpstreamFormat, need, need_keys
 
@@ -38,6 +40,7 @@ FIXED_YIELDS: dict[str, dict[str, float]] = {
 
 MANIFEST_NAME = "manifest.json"
 VALUES_FILE = "yituliu-values.json"
+VALUES_SNAPSHOT = "yituliu-snapshot.jsonl"
 USER_AGENT = "maapilot-live"
 
 
@@ -205,11 +208,38 @@ def _fetched_at(manifest: dict, file: str) -> datetime | None:
         return None
 
 
+def _penguin_snapshot(server: str) -> Path:
+    return live_dir() / f"penguin-{server}-snapshot.jsonl"
+
+
+def _read_snapshot(path: Path, *, metadata_only: bool = False):
+    """从同一文件句柄读取时间戳和内容；查年龄只读第一行，不解析巨大的掉率表。"""
+    with path.open(encoding="utf-8") as f:
+        at = _aware(datetime.fromisoformat(json.loads(f.readline())["fetched_at"]))
+        return at, None if metadata_only else json.load(f)
+
+
+def _snapshot_age(path: Path, manifest: dict, name: str) -> datetime | None:
+    try:
+        at, _ = _read_snapshot(path, metadata_only=True)
+        return at
+    except FileNotFoundError:
+        return _fetched_at(manifest, name)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def ages(server: str = "CN", *, now: datetime | None = None) -> dict[str, float | None]:
     """每个缓存文件距上次成功拉取的秒数；没拉到过为 None（`data sync --check` 报年龄用）。"""
     manifest, t = read_manifest(), _now(now)
-    files = [stages_file(server), matrix_file(server)] + ([VALUES_FILE] if server in VALUES_SERVERS else [])
-    return {f: (t - at).total_seconds() if (at := _fetched_at(manifest, f)) else None for f in files}
+    out = {}
+    for name in (stages_file(server), matrix_file(server)):
+        at = _snapshot_age(_penguin_snapshot(server), manifest, name)
+        out[name] = (t - at).total_seconds() if at else None
+    if server in VALUES_SERVERS:
+        at = _snapshot_age(live_dir() / VALUES_SNAPSHOT, manifest, VALUES_FILE)
+        out[VALUES_FILE] = (t - at).total_seconds() if at else None
+    return out
 
 
 def _known_stages() -> set[str]:
@@ -233,7 +263,14 @@ def load(server: str = "CN", *, now: datetime | None = None) -> Live | None:
     """读 data/live/ 的缓存并规范化；企鹅物流缓存没有（或读不出）时 None。一图流超过 7 天、没有或不是国服时 values 为 None。
     需要官方表 stage_table / item_table。"""
     d, manifest, t = live_dir(), read_manifest(), _now(now)
-    matrix_raw, stages_raw = _read_json(d / matrix_file(server)), _read_json(d / stages_file(server))
+    try:
+        matrix_at, snapshot = _read_snapshot(_penguin_snapshot(server))
+        matrix_raw, stages_raw = snapshot["matrix"], snapshot["stages"]
+    except FileNotFoundError:
+        matrix_raw, stages_raw = _read_json(d / matrix_file(server)), _read_json(d / stages_file(server))
+        matrix_at = _fetched_at(manifest, matrix_file(server))
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
     try:
         check_penguin(matrix_raw, stages_raw)
     except ValueError:
@@ -241,7 +278,6 @@ def load(server: str = "CN", *, now: datetime | None = None) -> Live | None:
     known_items = _known_items()
     parsed = parse_matrix(matrix_raw, stages_raw, known_stages=_known_stages(), known_items=known_items, server=server)
     rates = parsed["rates"]
-    matrix_at = _fetched_at(manifest, matrix_file(server))
     for sid, opened in parsed["open_at"].items():   # 缓存早于（复刻 / 常驻）开放：那时的掉率不代表现在，这关不给掉率
         if opened is not None and matrix_at is not None and matrix_at < opened:
             rates.pop(sid, None)
@@ -251,8 +287,13 @@ def load(server: str = "CN", *, now: datetime | None = None) -> Live | None:
 
     values, values_at = None, None
     if server in VALUES_SERVERS:
-        values_at = _fetched_at(manifest, VALUES_FILE)
-        raw = _read_json(d / VALUES_FILE)
+        try:
+            values_at, raw = _read_snapshot(d / VALUES_SNAPSHOT)
+        except FileNotFoundError:
+            values_at = _fetched_at(manifest, VALUES_FILE)
+            raw = _read_json(d / VALUES_FILE)
+        except (OSError, ValueError, TypeError, KeyError):
+            values_at, raw = None, None
         if values_at is not None and t - values_at <= timedelta(days=VALUES_MAX_AGE_D):
             try:
                 check_values(raw)
@@ -295,18 +336,21 @@ def fetch_values(*, timeout: float = 20) -> dict:
     return raw
 
 
-def _write_atomic(files: dict[str, object], *, indent: int | None = None) -> None:
-    """先把所有文件写成 .part，再逐个 replace（同一数据源的几个文件一起换）。"""
-    d = live_dir()
-    d.mkdir(parents=True, exist_ok=True)
-    parts = []
-    for name, obj in files.items():
-        tmp = d / (name + ".part")
-        seps = None if indent else (",", ":")
-        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=indent, separators=seps) + "\n", encoding="utf-8")
-        parts.append((tmp, d / name))
-    for tmp, dest in parts:
-        tmp.replace(dest)
+def _write_atomic(path: Path, *objects: object, indent: int | None = None) -> None:
+    """同目录唯一临时文件一次替换；JSONL 快照的元数据和全部响应共用一个发布点。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".part", delete=False) as f:
+            part = Path(f.name)
+            for obj in objects:
+                json.dump(obj, f, ensure_ascii=False, indent=indent, separators=None if indent else (",", ":"))
+                f.write("\n")
+        fs.atomic_replace(part, path)
+    finally:
+        if part is not None:
+            part.unlink(missing_ok=True)
 
 
 def _describe(e: Exception) -> str:
@@ -326,7 +370,7 @@ def sync(server: str = "CN", *, now: datetime | None = None) -> dict:
         try:
             matrix, stages = fetch_penguin(server)
             check_penguin(matrix, stages)
-            _write_atomic({stages_file(server): stages, matrix_file(server): matrix})
+            _write_atomic(_penguin_snapshot(server), {"fetched_at": stamp}, {"stages": stages, "matrix": matrix})
             for name, path in names.items():
                 manifest[name] = {"fetched_at": stamp, "source_url": PENGUIN_HOSTS[0] + path.format(server=server),
                                   "ok": True, "error": None, "attempted_at": stamp}
@@ -342,7 +386,7 @@ def sync(server: str = "CN", *, now: datetime | None = None) -> dict:
             try:
                 raw = fetch_values()
                 check_values(raw)
-                _write_atomic({VALUES_FILE: raw})
+                _write_atomic(live_dir() / VALUES_SNAPSHOT, {"fetched_at": stamp}, raw)
                 manifest[VALUES_FILE] = {"fetched_at": stamp, "source_url": YITULIU_VALUE_URL, "ok": True,
                                          "error": None, "attempted_at": stamp}
                 sources.ok("yituliu")
@@ -354,7 +398,7 @@ def sync(server: str = "CN", *, now: datetime | None = None) -> dict:
                                          "ok": False, "error": result["values"], "attempted_at": stamp}
         else:
             result["values"] = "skipped"
-        _write_atomic({MANIFEST_NAME: manifest}, indent=1)
+        _write_atomic(live_dir() / MANIFEST_NAME, manifest, indent=1)
     except Exception as e:                        # 写盘失败之类：同样只报告
         msg = _describe(e)
         result = {**result, **{k: msg for k in ("penguin", "values") if result[k] == "ok"}}

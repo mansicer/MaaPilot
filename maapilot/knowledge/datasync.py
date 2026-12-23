@@ -242,7 +242,7 @@ def _sync(check_only: bool, *, server: str | None, now: datetime | None) -> dict
 
 def live_ages(server: str, *, now: datetime | None = None) -> dict:
     """统计数据缓存的年龄：{matrix_age_h: 掉率几小时前, values_age_d: 物品价值几天前}；没拉到过的为 None。
-    只读 data/live/manifest.json，不联网。"""
+    只读统计快照的时间戳（旧版从 manifest 读），不联网。"""
     from maapilot.knowledge import live
     a = live.ages(server, now=now)
     matrix_s, values_s = a.get(live.matrix_file(server)), a.get(live.VALUES_FILE)

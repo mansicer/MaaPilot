@@ -311,6 +311,63 @@ def test_yituliu_rejects_and_records(monkeypatch):
     assert "itemValueAp" in bad_fields()["yituliu"] and health("penguin")["last_ok"]
 
 
+def test_penguin_snapshot_publication_failure_keeps_old_data_and_age(monkeypatch):
+    from datetime import datetime, timedelta, UTC
+    from maapilot.oscompat import fs
+    monkeypatch.setattr(paths, "DATA", paths.PRIVATE / "data")
+    monkeypatch.setattr(live, "fetch_penguin", lambda server: (fx("penguin_matrix.json"), fx("penguin_stages.json")))
+    monkeypatch.setattr(live, "fetch_values", lambda: fx("yituliu_values.json"))
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    assert live.sync("CN", now=now)["penguin"] == "ok"
+    cached = live._penguin_snapshot("CN")
+    before = cached.read_bytes()
+    replace = fs.atomic_replace
+
+    def fail(src, dst):
+        if dst == cached:
+            raise OSError("simulated replace failure")
+        replace(src, dst)
+
+    monkeypatch.setattr(fs, "atomic_replace", fail)
+    later = now + timedelta(hours=1)
+    assert "simulated replace failure" in live.sync("CN", now=later)["penguin"]
+    assert cached.read_bytes() == before
+    assert live.ages("CN", now=later)[live.matrix_file("CN")] == 3600
+    assert not list(cached.parent.glob("*.part"))
+
+
+def test_snapshot_age_does_not_require_valid_manifest(monkeypatch):
+    from datetime import datetime, timedelta, UTC
+    monkeypatch.setattr(paths, "DATA", paths.PRIVATE / "data")
+    monkeypatch.setattr(live, "fetch_penguin", lambda server: (fx("penguin_matrix.json"), fx("penguin_stages.json")))
+    monkeypatch.setattr(live, "fetch_values", lambda: fx("yituliu_values.json"))
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    assert live.sync("CN", now=now)["penguin"] == "ok"
+    (live.live_dir() / live.MANIFEST_NAME).unlink()
+    assert live.ages("CN", now=now + timedelta(seconds=30)) == {
+        live.matrix_file("CN"): 30, live.stages_file("CN"): 30, live.VALUES_FILE: 30,
+    }
+
+
+def test_snapshot_load_uses_published_pair_and_time(monkeypatch):
+    from datetime import UTC
+    monkeypatch.setattr(paths, "DATA", paths.PRIVATE / "data")
+    matrix, stages = fx("penguin_matrix.json"), fx("penguin_stages.json")
+    monkeypatch.setattr(live, "fetch_penguin", lambda server: (matrix, stages))
+    monkeypatch.setattr(live, "fetch_values", lambda: fx("yituliu_values.json"))
+    monkeypatch.setattr(live, "_known_stages", lambda: {"main_01-07"})
+    monkeypatch.setattr(live, "_known_items", lambda: {"30011"})
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    assert live.sync("CN", now=now)["penguin"] == "ok"
+    # 旧版缓存和 manifest 都不是新快照的来源。
+    (live.live_dir() / live.matrix_file("CN")).write_text("{}", encoding="utf-8")
+    (live.live_dir() / live.stages_file("CN")).write_text("[]", encoding="utf-8")
+    (live.live_dir() / live.MANIFEST_NAME).unlink()
+    data = live.load("CN", now=now)
+    assert data is not None and data.matrix_at == now and data.values_at == now
+    assert data.rates["main_01-07"]["30011"] == 0.5
+
+
 # --- 游戏数据表 -------------------------------------------------------------------------------------------------------
 
 TABLES = sorted(p.stem for p in (FIX / "gamedata").glob("*.json"))
