@@ -602,16 +602,12 @@ def goals_active() -> int | None:
 
 
 def last_daily() -> dict | None:
-    try:
-        reports = sorted(r for r in paths.REPORTS.glob("*.json")       # 只看运行的汇报（<YYYY-MM-DD-HHMM>.json）
-                         if re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{4}", r.stem))
-    except OSError:
+    from maapilot.flows import report
+    latest = report.latest_record()
+    if latest is None:
         return None
-    if not reports:
-        return None
-    r = reports[-1]
-    d = common.read_json(r) or {}
-    md = r.with_suffix(".md")
+    rid, d = latest
+    r, md = report.json_path(rid), report.md_path(rid)
     return {"at": d.get("finished_at") or d.get("at") or d.get("started_at"), "ok": d.get("ok"),
             "report": common.rel(md if md.exists() else r)}
 

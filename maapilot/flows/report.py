@@ -83,16 +83,30 @@ def runs() -> list[str]:
     return sorted((r for r in out if _RUN_ID.match(r)), reverse=True)
 
 
-def latest() -> dict | None:
-    """最近一次日常的摘要（doctor --brief 的 last_daily 用）：{run_id, at, ok, status, report}；没有 → None。"""
-    for rid in runs():
+def latest_record() -> tuple[str, dict] | None:
+    """最新一份可读的日常报告（忽略损坏/不可读或非 JSON 对象的文件）。"""
+    try:
+        ids = runs()
+    except OSError:
+        return None
+    for rid in ids:
         try:
             d = load(rid)
-        except CliError:
+        except (CliError, OSError):
             continue
-        return {"run_id": rid, "at": d.get("started_at"), "ok": d.get("ok"), "status": d.get("status"),
-                "trigger": d.get("trigger"), "open": bool(d.get("open")), "report": d.get("report")}
+        if isinstance(d, dict):
+            return rid, d
     return None
+
+
+def latest() -> dict | None:
+    """最近一次日常的摘要：{run_id, at, ok, status, report}；没有 → None。"""
+    record = latest_record()
+    if record is None:
+        return None
+    rid, d = record
+    return {"run_id": rid, "at": d.get("started_at"), "ok": d.get("ok"), "status": d.get("status"),
+            "trigger": d.get("trigger"), "open": bool(d.get("open")), "report": d.get("report")}
 
 
 def has_problem(d: dict) -> bool:

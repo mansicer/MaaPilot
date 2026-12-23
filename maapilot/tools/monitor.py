@@ -254,15 +254,11 @@ def daily_state() -> dict:
 
 def last_daily() -> dict | None:
     """上一次日常（最新的 private/reports/<YYYY-MM-DD-HHMM>.json）：{at, trigger, ok, failed, line}。"""
-    try:
-        reports = sorted(r for r in paths.REPORTS.glob("*.json")
-                         if re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{4}", r.stem))
-    except OSError:
+    from maapilot.flows import report
+    latest = report.latest_record()
+    if latest is None:
         return None
-    if not reports:
-        return None
-    from maapilot.tools import common
-    d = common.read_json(reports[-1]) or {}
+    _, d = latest
     lines = d.get("lines")
     failed = d.get("failed")
     return {"at": d.get("started_at") or d.get("finished_at"), "trigger": d.get("trigger"), "ok": d.get("ok"),

@@ -70,3 +70,20 @@ def test_same_text():
 def test_news_due_line():
     lines = report.summary_lines(base(news={"due": ["6774:公告"], "lines": []}))
     assert any("官方日程有 1 条消息" in x for x in lines)
+
+
+def test_recent_summary_projections_skip_invalid_newest_report():
+    import json
+    from maapilot import paths
+    from maapilot.flows import report
+    from maapilot.tools import doctor, feedback, monitor
+    paths.REPORTS.mkdir(parents=True)
+    good = {"run_id": "20261120-0440", "started_at": "2026-11-20T04:40:00+08:00",
+            "ok": True, "status": "done", "lines": ["finished"]}
+    report.json_path(good["run_id"]).write_text(json.dumps(good), encoding="utf-8")
+    report.json_path("20261121-0440").write_text("{", encoding="utf-8")
+    report.json_path("20261122-0440").write_text("[]", encoding="utf-8")
+    assert report.latest()["run_id"] == good["run_id"]
+    assert doctor.last_daily()["at"] == good["started_at"]
+    assert monitor.last_daily()["line"] == "finished"
+    assert feedback.last_daily()["run_id"] == good["run_id"]
