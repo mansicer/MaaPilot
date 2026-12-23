@@ -12,13 +12,13 @@
 """
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 
 from maapilot import paths
+from maapilot.knowledge._json import read_json
 
 
 class UnknownStageError(KeyError):
@@ -65,12 +65,12 @@ class StageRef:
 
 @lru_cache(maxsize=1)
 def _stage_table() -> dict:
-    return json.load(open(paths.DATA / "stage_table.json", encoding="utf-8"))["stages"]
+    return read_json(paths.DATA / "stage_table.json")["stages"]
 
 
 @lru_cache(maxsize=1)
 def _zone_table() -> dict:
-    return json.load(open(paths.DATA / "zone_table.json", encoding="utf-8"))
+    return read_json(paths.DATA / "zone_table.json")
 
 
 def _zones() -> dict:
@@ -83,7 +83,7 @@ def _activity_names() -> dict[str, str]:
     p = paths.DATA / "activity_table.json"
     if not p.exists():
         return {}
-    at = json.load(open(p, encoding="utf-8"))
+    at = read_json(p)
     info = at.get("basicInfo", {})
     return {z: info[a]["name"] for z, a in at.get("zoneToActivity", {}).items() if a in info and info[a].get("name")}
 
@@ -142,6 +142,22 @@ def zone_label(zone_id: str) -> str:
 
 
 # --- 导航 --------------------------------------------------------------------------
+
+class _EventSnapshot:
+    """同一次编号消歧与导航共用一份活动列表；无活动的普通关不触发读取。"""
+
+    def __init__(self, events):
+        self.events = events
+        self._current = None
+
+    def current(self, *args):
+        if self._current is None:
+            self._current = tuple(self.events.current(*args) or ())
+        return self._current
+
+    def why_not(self, s, at):
+        return self.events.why_not(s, at) if hasattr(self.events, "why_not") else None
+
 
 def _event_hit(s: dict, events, at):
     """`s` 是否属于 events.current(at) 里的某个活动；返回该活动或 None。鸭子类型：只看 .stages / .zone_ids。"""
@@ -224,11 +240,12 @@ def _pick(code: str, cands: list[dict], events=None, at=None) -> dict:
     if len(primary) == 1 or len(zones) == 1:
         return primary[0]
     if events is not None:                                      # 优先当前开放的活动
-        by_stage = [s for s in primary if (ev := _event_hit(s, events, at)) is not None
-                    and s["stageId"] in (getattr(ev, "stages", None) or [])]
+        hits = [(s, ev) for s in primary if (ev := _event_hit(s, events, at)) is not None]
+        by_stage = [s for s, ev in hits
+                    if s["stageId"] in (getattr(ev, "stages", None) or [])]
         if len(by_stage) == 1:
             return by_stage[0]
-        by_zone = [s for s in primary if _event_hit(s, events, at) is not None]
+        by_zone = [s for s, _ in hits]
         if len(by_zone) == 1:
             return by_zone[0]
         if by_zone:
@@ -256,13 +273,14 @@ def resolve_stage(text: str, events=None, at=None) -> StageRef:
         prefix = prefix.strip(); code = code.strip()
         zones = {zid for zid, names in _zone_names().items() if prefix in names}
         cands = _candidates_for_code(code, lambda z: z in zones) if zones else []
-        if not cands:
-            raise UnknownStageError(key)
-        return _ref(_pick(code, cands, events, at), events, at)
-    cands = _candidates_for_code(key)
+    else:
+        code = key
+        cands = _candidates_for_code(code)
     if not cands:
         raise UnknownStageError(key)
-    return _ref(_pick(key, cands, events, at), events, at)
+    if len(cands) > 1 and events is not None:
+        events = _EventSnapshot(events)
+    return _ref(_pick(code, cands, events, at), events, at)
 
 
 def stage(text: str) -> dict:
@@ -344,12 +362,20 @@ def _is_scan_stage(s: dict) -> bool:
             and s.get("diffGroup") in _SCAN_GROUPS)
 
 
+@lru_cache(maxsize=1)
+def _by_zone() -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for row in _stage_table().values():
+        out.setdefault(row["zoneId"], []).append(row)
+    return out
+
+
 def episode_stages(ep: int) -> list[StageRef]:
     """第 `ep` 章地图上要读通关记录的作战关，按数据表顺序。没有这一章抛 UnknownStageError。"""
     zone = _episode_zones().get(ep)
     if zone is None:
         raise UnknownStageError(f"没有第 {ep} 章")
-    return [_ref(s) for s in _stage_table().values() if s["zoneId"] == zone and _is_scan_stage(s)]
+    return [_ref(s) for s in _by_zone().get(zone, ()) if _is_scan_stage(s)]
 
 
 def episode_titles(ep: int, *, story: bool = False) -> dict[str, str]:
@@ -359,9 +385,9 @@ def episode_titles(ep: int, *, story: bool = False) -> dict[str, str]:
     if zone is None:
         raise UnknownStageError(f"没有第 {ep} 章")
     out: dict[str, str] = {}
-    for s in _stage_table().values():
+    for s in _by_zone().get(zone, ()):
         sid = s["stageId"]
-        if (s["zoneId"] != zone or s.get("difficulty") != "NORMAL" or "#" in sid
+        if (s.get("difficulty") != "NORMAL" or "#" in sid
                 or sid.startswith(("easy_", "tough_")) or not s.get("code") or (s.get("isStoryOnly") and not story)):
             continue
         out.setdefault(s["code"], s.get("name") or "")

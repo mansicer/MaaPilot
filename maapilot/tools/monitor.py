@@ -22,6 +22,7 @@ from __future__ import annotations
 import io
 import ipaddress
 import json
+import os
 import re
 import secrets
 import socket
@@ -60,6 +61,7 @@ class Screen:
         self.demo = sorted(p for p in demo.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES) if demo else None
         self.interval = interval
         self.frame: bytes | None = None
+        self._file_stamp = None
         self.source = "none"
         self.at: str | None = None
         self.detail: str | None = None
@@ -80,6 +82,7 @@ class Screen:
         """模拟器换了：丢掉旧连接，下一帧马上按新的设置连。"""
         self._game = None
         self._next_try = 0.0
+        self._file_stamp = None
 
     def snapshot(self) -> tuple[bytes | None, dict]:
         with self._lock:
@@ -111,7 +114,11 @@ class Screen:
             return
         shot = latest_shot()
         if shot is not None:
-            self._set(_encode_file(shot), "file", shot.name, at=datetime.fromtimestamp(shot.stat().st_mtime))
+            meta = shot.stat()
+            stamp = (shot, meta.st_ino, meta.st_size, meta.st_mtime_ns)
+            # 只复用当前帧；恢复实时截图、重连或文件消失都会清空标记。
+            frame = self.frame if stamp == self._file_stamp else _encode_file(shot)
+            self._set(frame, "file", shot.name, at=datetime.fromtimestamp(meta.st_mtime), file_stamp=stamp)
         else:
             self._set(None, "none", self.detail)
 
@@ -139,9 +146,11 @@ class Screen:
             self.detail = f"截图失败：{e}"
             return None
 
-    def _set(self, frame: bytes | None, source: str, detail: str | None, at: datetime | None = None) -> None:
+    def _set(self, frame: bytes | None, source: str, detail: str | None, at: datetime | None = None,
+             *, file_stamp: tuple | None = None) -> None:
         """at：这张图是什么时候的（旧截图文件：文件的时间）；不给就是现在。"""
         with self._lock:
+            self._file_stamp = file_stamp
             if frame is not None:
                 self.frame = frame
                 self.at = (at or datetime.now()).astimezone().isoformat(timespec="seconds")
@@ -151,13 +160,22 @@ class Screen:
 
 def latest_shot() -> Path | None:
     """最近的一张截图（`screen shot` 存的、失败取证存的）。"""
-    found: list[Path] = []
+    latest, newest = None, None
     for d in (paths.SHOTS, paths.DEBUG_DIR):
         try:
-            found += [p for p in d.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file()]
+            with os.scandir(d) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.name.lower().endswith(IMAGE_SUFFIXES) or not entry.is_file():
+                            continue
+                        stamp = entry.stat().st_mtime_ns
+                    except OSError:                     # 清理旧图时可能刚被删掉
+                        continue
+                    if newest is None or stamp > newest:
+                        latest, newest = Path(entry.path), stamp
         except OSError:
             continue
-    return max(found, key=lambda p: p.stat().st_mtime) if found else None
+    return latest
 
 
 def _encode_image(im) -> bytes:
@@ -488,8 +506,37 @@ class MonitorServer(ThreadingHTTPServer):
 INDEX = json.dumps({"service": "maapilot-monitor", "api": ["api/state", "api/panels", "api/events", "api/screen.jpg", "api/stream"]}).encode()
 
 
+def _shared_sample(load, interval):
+    """轮询和 SSE 共用一份样本。到期后由第一个请求刷新；无人访问不计算。"""
+    lock = threading.Lock()
+    expires, value = 0.0, None
+
+    def sample():
+        nonlocal expires, value
+        with lock:
+            now = time.monotonic()
+            if now >= expires:
+                value = load()
+                expires = now + interval
+            return value
+
+    return sample
+
+
 def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda: None):
     """touch()：每个请求开始和结束时调一次（--idle-exit 据此算闲了多久）。"""
+    from maapilot.tools import panels
+
+    def dumps(d) -> str:
+        return json.dumps(d, ensure_ascii=False, default=str)
+
+    def event_state():
+        st = state(screen, streamer)
+        return dumps({k: v for k, v in st.items() if k != "now"}), dumps(st)
+
+    sample_state = _shared_sample(event_state, EVENTS_STATE_EVERY)
+    sample_panels = _shared_sample(lambda: dumps(panels.api()), EVENTS_PANELS_EVERY)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaaPilotUI"
 
@@ -524,12 +571,10 @@ def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda:
             if u.path == "/":
                 self._send(200, INDEX, "application/json; charset=utf-8")
             elif u.path == "/api/state":
-                body = json.dumps(state(screen, streamer), ensure_ascii=False, default=str).encode("utf-8")
-                self._send(200, body, "application/json; charset=utf-8")
+                _, body = sample_state()
+                self._send(200, body.encode(), "application/json; charset=utf-8")
             elif u.path == "/api/panels":
-                from maapilot.tools import panels
-                body = json.dumps(panels.api(), ensure_ascii=False, default=str).encode("utf-8")
-                self._send(200, body, "application/json; charset=utf-8")
+                self._send(200, sample_panels().encode(), "application/json; charset=utf-8")
             elif u.path == "/api/screen.jpg":
                 frame, _ = screen.snapshot()
                 if frame is None:
@@ -546,11 +591,6 @@ def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda:
         def _events(self) -> None:
             """推送（Server-Sent Events）：连上时 state、panels 各发一次，之后变了才发（state 不比 now），没变化时定时发一个 ping 事件保活。
             到浏览器断开或看板要停为止。"""
-            from maapilot.tools import panels
-
-            def dumps(d) -> str:
-                return json.dumps(d, ensure_ascii=False, default=str)
-
             def write(text: str) -> None:
                 self.wfile.write(text.encode("utf-8"))
                 self.wfile.flush()
@@ -567,15 +607,14 @@ def make_handler(screen: Screen, token: str | None, streamer=None, touch=lambda:
                 panels_at = wrote_at = 0.0
                 while not getattr(self.server, "closing", False):
                     now = time.monotonic()
-                    st = state(screen, streamer)
-                    key = dumps({k: v for k, v in st.items() if k != "now"})
+                    key, body = sample_state()
                     if key != last_state:
                         last_state = key
-                        write(f"event: state\ndata: {dumps(st)}\n\n")
+                        write(f"event: state\ndata: {body}\n\n")
                         wrote_at = now
                     if now - panels_at >= EVENTS_PANELS_EVERY or last_panels is None:
                         panels_at = now
-                        pn = dumps(panels.api())
+                        pn = sample_panels()
                         if pn != last_panels:
                             last_panels = pn
                             write(f"event: panels\ndata: {pn}\n\n")

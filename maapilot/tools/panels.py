@@ -62,6 +62,19 @@ def _short(s: str, n: int) -> str:
 
 # --- 内置面板 ------------------------------------------------------------------------------------------------------
 
+class _Snapshots:
+    """仅在一次面板计算中按需读取；缺失或损坏的快照也不重复读。"""
+
+    def __init__(self):
+        self._values = {}
+
+    def get(self, loader, *args):
+        key = (loader, *args)
+        if key not in self._values:
+            self._values[key] = _safe(lambda: loader(*args))
+        return self._values[key]
+
+
 def _sanity_snapshot() -> dict | None:
     d = common.read_json(paths.STATE / "sanity.json")
     if not isinstance(d, dict):
@@ -88,14 +101,15 @@ def annihilation() -> dict | None:
             "capped": bool(w.get("capped")), "week": w.get("week")}
 
 
-def sanity() -> dict | None:
-    s = _sanity_snapshot()
+def sanity(snapshots: _Snapshots | None = None) -> dict | None:
+    snapshots = snapshots or _Snapshots()
+    s = snapshots.get(_sanity_snapshot)
     if s is None:
         return None
     full = _full_at(s)
     return {"current": s["current"], "max": s["max"], "at": s["at"].isoformat(timespec="seconds"),
             "full_at": full.isoformat(timespec="seconds") if full else None,
-            "annihilation": _safe(annihilation)}
+            "annihilation": snapshots.get(annihilation)}
 
 
 def _event_title(title: str) -> str:
@@ -139,8 +153,8 @@ def events(now: datetime | None = None) -> dict | None:
 
 # --- 白名单：agent 建的面板每一行能取的数据 ---------------------------------------------------------------------------
 
-def src_sanity(_arg=None) -> str | None:
-    s = _sanity_snapshot()
+def src_sanity(_arg=None, snapshots: _Snapshots | None = None) -> str | None:
+    s = (snapshots or _Snapshots()).get(_sanity_snapshot)
     if s is None:
         return None
     now = _now()
@@ -153,8 +167,8 @@ def src_sanity(_arg=None) -> str | None:
     return f"约 {cur} / {s['max']}，预计{_when(full, now)} 回满" if full else f"约 {cur} / {s['max']}"
 
 
-def src_annihilation(_arg=None) -> str | None:
-    a = annihilation()
+def src_annihilation(_arg=None, snapshots: _Snapshots | None = None) -> str | None:
+    a = (snapshots or _Snapshots()).get(annihilation)
     if a is None:
         return None
     if a["capped"] or a["orundum"] >= a["cap"]:
@@ -164,13 +178,16 @@ def src_annihilation(_arg=None) -> str | None:
     return f"本周 {a['orundum']}/{a['cap']} 合成玉"
 
 
-def _find_goal(title: str) -> tuple[dict, bool] | None:
+def _find_goal(title: str, snapshots: _Snapshots | None = None) -> tuple[dict, bool] | None:
     """标题（完整或唯一的前缀）→ (目标, 是不是还在清单里)；进行中的清单里找不到再找已结束的。"""
     from maapilot.flows import goals
     for path, current in ((paths.GOALS, True), (paths.GOALS_DONE, False)):
         if not path.exists():
             continue
-        gf = goals.load(path)
+        # 添加面板时的参数校验不吞掉清单读取异常。
+        gf = goals.load(path) if snapshots is None else snapshots.get(goals.load, path)
+        if gf is None:
+            return None
         try:
             return goals.to_dict(goals.find(gf, title)), current
         except CliError:
@@ -178,8 +195,8 @@ def _find_goal(title: str) -> tuple[dict, bool] | None:
     return None
 
 
-def src_goal(title: str) -> str | None:
-    found = _find_goal(title)
+def src_goal(title: str, snapshots: _Snapshots | None = None) -> str | None:
+    found = _find_goal(title, snapshots or _Snapshots())
     if found is None:
         return None
     g, current = found
@@ -196,8 +213,8 @@ def src_goal(title: str) -> str | None:
     return out
 
 
-def src_goal_note(title: str) -> str | None:
-    found = _find_goal(title)
+def src_goal_note(title: str, snapshots: _Snapshots | None = None) -> str | None:
+    found = _find_goal(title, snapshots or _Snapshots())
     if found is None:
         return None
     notes = [ln.strip() for ln in (found[0].get("notes") or "").splitlines() if ln.strip().startswith(("-", "*"))]
@@ -217,9 +234,9 @@ def _item_id(name: str) -> str:
     return resolve_item(name)
 
 
-def src_depot(name: str) -> str | None:
+def src_depot(name: str, snapshots: _Snapshots | None = None) -> str | None:
     from maapilot.knowledge.items import depot_recognizable
-    snap = common.read_json(paths.STATE / "depot.json")
+    snap = (snapshots or _Snapshots()).get(common.read_json, paths.STATE / "depot.json")
     if not isinstance(snap, dict) or not isinstance(snap.get("items"), dict):
         return None
     iid = _item_id(name)
@@ -232,9 +249,12 @@ def src_depot(name: str) -> str | None:
 _CN = "零一二三四五六"
 
 
-def src_operator(name: str) -> str | None:
+def src_operator(name: str, snapshots: _Snapshots | None = None) -> str | None:
     from maapilot.tools.calc import box_snapshot
-    box, _ = box_snapshot()
+    snap = (snapshots or _Snapshots()).get(box_snapshot)
+    if snap is None:
+        return None
+    box, _ = snap
     o = box.get(name)
     if not isinstance(o, dict) or o.get("elite") is None:
         return None
@@ -248,7 +268,11 @@ def src_operator(name: str) -> str | None:
     return "，".join(parts)
 
 
-def src_daily(_arg=None) -> str | None:
+def src_daily(_arg=None, snapshots: _Snapshots | None = None) -> str | None:
+    return (snapshots or _Snapshots()).get(_daily_status)
+
+
+def _daily_status() -> str | None:
     from maapilot.flows import daily
     from maapilot.tools import monitor
     if _safe(daily.running):
@@ -281,14 +305,14 @@ def sources_text() -> str:
     return "；".join(f"{k}（{v[2]}）" for k, v in SOURCES.items())
 
 
-def resolve(source: str, arg: str | None) -> str | None:
+def resolve(source: str, arg: str | None, snapshots: _Snapshots | None = None) -> str | None:
     spec = SOURCES.get(source)
     if spec is None:
         return None
     fn, needs, _ = spec
     if needs and not arg:
         return None
-    v = _safe(lambda: fn(arg))
+    v = _safe(lambda: fn(arg, snapshots))
     return v if isinstance(v, str) and v else None
 
 
@@ -315,12 +339,14 @@ def _save(panels: list[dict]) -> None:
     common.write_json(_file(), {"panels": panels})
 
 
-def resolved(panel: dict, *, with_source: bool = False) -> dict:
+def resolved(panel: dict, *, with_source: bool = False, snapshots: _Snapshots | None = None) -> dict:
+    snapshots = snapshots or _Snapshots()
     rows = []
     for r in panel.get("rows") or []:
         if not isinstance(r, dict):
             continue
-        row = {"label": str(r.get("label") or ""), "value": resolve(str(r.get("source") or ""), r.get("arg"))}
+        row = {"label": str(r.get("label") or ""),
+               "value": resolve(str(r.get("source") or ""), r.get("arg"), snapshots)}
         if with_source:
             row["source"] = str(r.get("source") or "") + (f":{r['arg']}" if r.get("arg") else "")
         rows.append(row)
@@ -328,14 +354,16 @@ def resolved(panel: dict, *, with_source: bool = False) -> dict:
             "ask": panel.get("ask") if isinstance(panel.get("ask"), str) and panel.get("ask") else None}
 
 
-def custom() -> list[dict]:
-    return [resolved(p) for p in load()]
+def custom(snapshots: _Snapshots | None = None, *, with_source: bool = False) -> list[dict]:
+    snapshots = snapshots or _Snapshots()
+    return [resolved(p, with_source=with_source, snapshots=snapshots) for p in load()]
 
 
 def api(now: datetime | None = None) -> dict:
     """`GET /api/panels` 的内容（契约见 docs/cli.md「monitor」、plugins/dsh/README.md）。"""
-    return {"builtin": {"sanity": _safe(sanity), "events": _safe(lambda: events(now))},
-            "custom": _safe(custom, [])}
+    snapshots = _Snapshots()
+    return {"builtin": {"sanity": _safe(lambda: sanity(snapshots)), "events": _safe(lambda: events(now))},
+            "custom": _safe(lambda: custom(snapshots), [])}
 
 
 # --- 命令 -------------------------------------------------------------------------------------------------------------
@@ -442,7 +470,7 @@ def cmd_add(args) -> dict:
 
 
 def cmd_list(args) -> dict:
-    return {"panels": [resolved(p, with_source=True) for p in load()],
+    return {"panels": custom(with_source=True),
             "sources": [{"name": k, "arg": v[1], "about": v[2]} for k, v in SOURCES.items()]}
 
 

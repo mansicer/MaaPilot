@@ -275,19 +275,45 @@ class SchTasksBackend:
         head, _, rest = desc.partition(" ")
         return head == DESC and bool(rest) and fs.same_path(rest, self._root)
 
-    def _schtasks(self, *args: str, what: str) -> bytes:
+    def _invoke(self, *args: str, what: str) -> tuple[int, bytes, bytes]:
         try:
-            rc, out, err = self.run([self.program(), *args], None, self.TIMEOUT)
+            return self.run([self.program(), *args], None, self.TIMEOUT)
         except (OSError, subprocess.SubprocessError) as e:
             raise CliError("schtasks_failed", f"任务计划程序{what}失败：{e}", exit=ENVIRONMENT) from None
+
+    def _schtasks(self, *args: str, what: str) -> bytes:
+        rc, out, err = self._invoke(*args, what=what)
         if rc != 0:
             msg = (decode(err) or decode(out)).strip()
             raise CliError("schtasks_failed", f"任务计划程序{what}失败（退出码 {rc}）：{msg}", exit=ENVIRONMENT,
                            hint="打开「任务计划程序」看看 MaaPilot 文件夹；还不行就 maapilot doctor")
         return out
 
+    def _names(self) -> list[str]:
+        def all_names() -> list[str]:
+            return task_names(decode(self._schtasks("/Query", "/FO", "CSV", "/NH", what="列任务")), self.folder)
+
+        # 替代程序不一定支持 /TN 目录查询；末尾的反斜杠不能省，否则查的是单个任务。
+        if os.environ.get(SCHTASKS_ENV) or not self.folder.endswith("\\"):
+            return all_names()
+        rc, out, err = self._invoke("/Query", "/TN", self.folder, "/FO", "CSV", "/NH", what="列任务")
+        # Windows 对目录不存在和拒绝访问都可返回 1；只认完整的文件不存在错误，其他语言走原查询。
+        if rc == 1 and not out.strip() and decode(err).strip() in {
+            "错误: 系统找不到指定的文件。", "ERROR: The system cannot find the file specified.",
+        }:
+            return []
+        if rc == 0 and not err.strip():
+            try:
+                rows = list(csv.reader(io.StringIO(decode(out)), strict=True))
+            except csv.Error:
+                rows = []
+            if rows and all(len(r) >= 3 and r[0].lower().startswith(self.folder.lower()) and len(r[0]) > len(self.folder) for r in rows):
+                return list(dict.fromkeys(r[0] for r in rows))
+        # 老系统不支持、权限不足或输出格式不符：以原查询为准，照常上报查询错误。
+        return all_names()
+
     def _read(self) -> list[tuple[str, dict]]:
-        names = task_names(decode(self._schtasks("/Query", "/FO", "CSV", "/NH", what="列任务")), self.folder)
+        names = self._names()
         return [(n, parse_xml(self._schtasks("/Query", "/TN", n, "/XML", what="读任务"))) for n in names]
 
     def _entry(self, n: str, info: dict) -> Entry:

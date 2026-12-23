@@ -134,16 +134,17 @@ def open_panel(g) -> None:
     from maapilot.crew import nav
     from maapilot.crew.core import REF_W
     for _ in range(10):
-        if g.find(*PANEL_MARK):
+        img = g.screencap()
+        if g.find(*PANEL_MARK, img=img):
             return
-        if g.find(r"设施信息", (10, 170, 120, 50)):                  # 某个房间里
-            if g.find(ROOM_LABEL, ROOM_TITLE_ROI):
+        if g.find(r"设施信息", (10, 170, 120, 50), img):             # 某个房间里
+            if g.find(ROOM_LABEL, ROOM_TITLE_ROI, img):
                 g.tap(*PRODUCT_PANEL, delay=2.5)
             else:
                 g.back(delay=2.5)
             continue
-        if g.find(r"进驻总览", (20, 95, 140, 50)):                    # 基建总览
-            hit = g.find(ROOM_LABEL, (0, 60, REF_W, 620))
+        if g.find(r"进驻总览", (20, 95, 140, 50), img):               # 基建总览
+            hit = g.find(ROOM_LABEL, (0, 60, REF_W, 620), img)
             if hit is not None:
                 g.tap_hit(hit, delay=3.0)                             # 可能只是收取了产物：下一轮再点
             else:

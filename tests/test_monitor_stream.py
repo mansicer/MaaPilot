@@ -207,6 +207,38 @@ def test_late_viewer_restarts_a_long_encoding(tools, monkeypatch):
     assert wait_for(lambda: second.closed)
 
 
+def test_replay_does_not_count_as_live_backlog(tools, monkeypatch):
+    fetch, _ = fake_jar(monkeypatch, b"j")
+    monkeypatch.setattr(monitor_stream, "REPLAY_MAX", 4)
+    monkeypatch.setattr(monitor_stream, "QUEUE_MAX", 2)
+    FakeSession.opened = []
+    st = monitor_stream.Streamer(lambda: Connection("x"), fetch=fetch, session=GatedSession)
+    st.prepare()
+    first = st.open()
+    assert wait_for(lambda: FakeSession.opened)
+    enc = FakeSession.opened[0]
+    try:
+        history = [CFG, KEY, D1, D2, D1]
+        for p in history:
+            enc.feed.put(p)
+            assert drain(first, 1) == [monitor_stream.frame(*p)]
+        late, slow = st.open(), st.open()
+        for p in (D2, D1):                         # 补发还没读，仍可积压两帧实时画面
+            enc.feed.put(p)
+            assert drain(first, 1) == [monitor_stream.frame(*p)]
+        assert st.viewers == 3
+        frames = [monitor_stream.frame(*p) for p in history + [D2, D1]]
+        assert drain(late, len(frames)) == frames
+        enc.feed.put(D2)
+        assert drain(first, 1) == drain(late, 1) == [monitor_stream.frame(*D2)]
+        assert wait_for(lambda: st.viewers == 2)
+        assert drain(slow, len(frames) + 1) == frames + [None]
+        assert len(FakeSession.opened) == 1
+    finally:
+        enc.feed.put(None)
+        assert wait_for(lambda: st._thread is None)
+
+
 def test_slow_viewer_is_dropped_others_keep_watching(tools, monkeypatch):
     fetch, _ = fake_jar(monkeypatch, b"j")
     monkeypatch.setattr(monitor_stream, "QUEUE_MAX", 3)

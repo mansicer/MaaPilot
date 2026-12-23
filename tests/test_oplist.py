@@ -213,6 +213,34 @@ def test_near_name_every_char_seen(monkeypatch):
     assert not oplist._near_name([["度"], ["面度"]], "国度")
 
 
+def test_who_cache_tracks_vocabulary(monkeypatch):
+    from maapilot.knowledge import gamedata
+    codes = {"甲乙丙": "A-Lpha", "乙丙丁": "Alpha"}
+    monkeypatch.setattr(gamedata, "operators", lambda: codes)
+    monkeypatch.setattr(gamedata, "codenames", lambda: codes)
+    assert oplist._who("甲乙错") == "甲乙丙"
+    assert oplist._who("ALPHX") == "乙丙丁"  # 清洗后重名保留最后一个
+    hits = oplist._latin_names.cache_info().hits
+    assert oplist._who("alpha") == "乙丙丁"
+    assert oplist._latin_names.cache_info().hits == hits + 1
+    codes["乙丙丁"] = "Bravo"
+    codes["甲乙丁"] = "AlphaBetaX"
+    assert oplist._who("alpha") == "甲乙丙"
+    assert oplist._who("甲乙错") is None
+    assert oplist._who("zzphaBetaX") == "甲乙丁"
+
+
+def test_unique_close_prunes_impossible_keys(monkeypatch):
+    calls = []
+    lev = oplist._lev
+    monkeypatch.setattr(oplist, "_lev", lambda a, b: calls.append(b) or lev(a, b))
+    vocab = {"甲乙丙": "甲", "甲乙丁": "乙", "甲戊己": "丙"}
+    assert oplist._unique_close("甲乙丙", vocab, 1) == "甲"
+    assert not calls
+    assert oplist._unique_close("甲乙错", vocab, 1) is None
+    assert calls == ["甲乙丙", "甲乙丁"]
+
+
 def test_skeleton_mixes_cyrillic_and_latin():
     """乌啾 Укусик 读成 "yKCиK"：俄文、拉丁形近字母混着读，换成同一套再比只差一个字母。"""
     assert oplist._lev(oplist._skeleton("yKCиK"), oplist._skeleton("Укусик")) == 1
