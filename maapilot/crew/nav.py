@@ -74,9 +74,10 @@ def open_drawer(g: Game) -> bool:
         if is_home(g):
             return False
         g.tap(270, 38, delay=2.0)
-        if g.find(r"首页|终端|基建", (40, 80, 720, 200)):
+        img = g.screencap()
+        if g.find(r"首页|终端|基建", (40, 80, 720, 200), img):
             return True
-        if g.find(r"月签到", (0, 60, 400, 80)):          # that tap hit the home sign-in icon => we are home
+        if g.find(r"月签到", (0, 60, 400, 80), img):     # that tap hit the home sign-in icon => we are home
             # we opened it ourselves (not shown by the game), so it is not recorded as a closed overlay
             g.tap(1215, 68, delay=2.0)
             return False
@@ -128,15 +129,16 @@ def goto_room(g: Game, room: str) -> None:
     （OCR 读错一个字也认得，`Game.find_word`）。"""
     for _ in range(8):
         dismiss_dialogs(g)
-        if g.find_word("进驻总览", (20, 95, 140, 50)):                # base overview
-            hit = g.find_word(room, (0, 60, REF_W, 620), vocab=ROOMS)
+        img = g.screencap()
+        if g.find_word("进驻总览", (20, 95, 140, 50), img):           # base overview
+            hit = g.find_word(room, (0, 60, REF_W, 620), img, vocab=ROOMS)
             if hit:
                 g.tap_hit(hit, delay=3.0)
                 g.wait(r"设施信息", (10, 170, 120, 50), timeout=10)
                 return
             g.swipe(900, 400, 500, 400, duration_ms=500, delay=1.5)
             continue
-        if g.find_word("设施信息", (10, 170, 120, 50)):                # inside some room
+        if g.find_word("设施信息", (10, 170, 120, 50), img):           # inside some room
             g.back(delay=2.5)
             continue
         goto(g, "基建")

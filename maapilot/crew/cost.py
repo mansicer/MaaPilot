@@ -1,16 +1,12 @@
 """Dry-run cost estimation for an upgrade plan, checked against MAA's Depot/OperBox JSON."""
 from __future__ import annotations
 
-import json
-from maapilot import paths
-
+from maapilot.knowledge import gamedata
 
 
 def load_gamedata():
-    ct = json.load(open(paths.DATA / "character_table.json", encoding="utf-8"))
-    items = json.load(open(paths.DATA / "item_table.json", encoding="utf-8"))["items"]
-    gc = json.load(open(paths.DATA / "gamedata_const.json", encoding="utf-8"))
-    return ct, items, gc
+    """Share the read-only tables already used by the training calculators."""
+    return gamedata._character_table(), gamedata._items(), gamedata._const()
 
 
 def estimate(plan: dict, box: dict, depot: dict | None = None) -> dict:

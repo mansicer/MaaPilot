@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
+from functools import lru_cache
 
 import numpy as np
 
@@ -153,11 +154,23 @@ def _latin(text: str) -> str:
     return re.sub(r"[^a-z]", "", text.lower())
 
 
+@lru_cache(maxsize=1)
+def _long_names(names: tuple[str, ...]) -> dict[str, str]:
+    return {n: n for n in names if len(n) >= 3}
+
+
+@lru_cache(maxsize=1)
+def _latin_names(codes: tuple[tuple[str, str], ...]) -> dict[str, str]:
+    return {key: name for name, code in codes if (key := _latin(code))}
+
+
 def _unique_close(text: str, vocab: dict[str, str], allowed: int) -> str | None:
     """text 整段和 vocab 的哪个键最近（≤ allowed），最近的只有一个 → 它对应的干员名。"""
-    if allowed <= 0:
+    if allowed <= 0 or text in vocab:
         return vocab.get(text)
-    dist = {k: _lev(text, k) for k in vocab if abs(len(k) - len(text)) <= allowed}
+    # 每个在 text 里没出现的字符至少要删改一次（重复字符也一样）。
+    dist = {k: _lev(text, k) for k in vocab if abs(len(k) - len(text)) <= allowed
+            and sum(c not in text for c in k) <= allowed}
     ok = {k: d for k, d in dist.items() if d <= allowed}
     if not ok:
         return None
@@ -171,17 +184,18 @@ def _who(text: str) -> str | None:
     五个字母以上可以错一个、十个以上错两个）。认不出、像好几个人 → None。"""
     from maapilot.knowledge import gamedata
     t = re.sub(r"\s+", "", text)
-    cn = {n: n for n in gamedata.operators()}
+    cn = gamedata.operators()
     if t in cn:
         return t
     if len(t) >= 3 and re.search(r"[一-鿿]", t):
-        who = _unique_close(t, {n: n for n in cn if len(n) >= 3}, 1)
+        who = _unique_close(t, _long_names(tuple(cn)), 1)
         if who:
             return who
     en = _latin(text)
     if len(en) < 3:
         return None
-    vocab = {_latin(code): n for n, code in gamedata.codenames().items() if _latin(code)}
+    # 用词表内容做缓存键，数据更新后不会沿用旧代号或旧的同名覆盖顺序。
+    vocab = _latin_names(tuple(gamedata.codenames().items()))
     return _unique_close(en, vocab, 2 if len(en) >= 10 else 1 if len(en) >= 5 else 0)
 
 

@@ -6,10 +6,10 @@ Never touches the emulator.
 """
 from __future__ import annotations
 
-import json
 from functools import lru_cache
 
 from maapilot import paths
+from maapilot.knowledge._json import read_json
 
 
 class UnknownNameError(KeyError):
@@ -29,17 +29,17 @@ LMD_ID = "4001"
 
 @lru_cache(maxsize=1)
 def _character_table() -> dict:
-    return json.load(open(paths.DATA / "character_table.json", encoding="utf-8"))
+    return read_json(paths.DATA / "character_table.json")
 
 
 @lru_cache(maxsize=1)
 def _items() -> dict:
-    return json.load(open(paths.DATA / "item_table.json", encoding="utf-8"))["items"]
+    return read_json(paths.DATA / "item_table.json")["items"]
 
 
 @lru_cache(maxsize=1)
 def _const() -> dict:
-    return json.load(open(paths.DATA / "gamedata_const.json", encoding="utf-8"))
+    return read_json(paths.DATA / "gamedata_const.json")
 
 
 @lru_cache(maxsize=1)
@@ -47,7 +47,7 @@ def _uniequip() -> dict | None:
     p = paths.DATA / "uniequip_table.json"
     if not p.exists():
         return None
-    return json.load(open(p, encoding="utf-8"))
+    return read_json(p)
 
 
 @lru_cache(maxsize=1)
@@ -56,7 +56,7 @@ def skill_names() -> dict[str, str]:
     p = paths.DATA / "skill_table.json"
     if not p.exists():
         return {}
-    table = json.load(open(p, encoding="utf-8"))
+    table = read_json(p)
     return {sid: s["levels"][0]["name"] for sid, s in table.items() if s.get("levels")}
 
 
