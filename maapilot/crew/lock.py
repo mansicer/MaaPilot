@@ -94,19 +94,32 @@ def _describe(d: dict) -> str:
     return f"{what}{step}（pid {d.get('pid')}@{d.get('host')}，{d.get('acquired_at', '')[:16]} 起）"
 
 
-def _write(data: dict, exclusive: bool) -> bool:
-    paths.LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(data, ensure_ascii=False, indent=1)
-    if exclusive:
+@contextmanager
+def serialized():
+    """锁文件读-改-写互斥；单独的文件始终保留，避免替换 lock.json 时换掉被锁住的 inode。"""
+    gate = paths.LOCK_FILE.with_suffix(".guard")
+    gate.parent.mkdir(parents=True, exist_ok=True)
+    with gate.open("a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         try:
-            fd = os.open(paths.LOCK_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        except FileExistsError:
-            return False
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        return True
-    fs.atomic_write_text(paths.LOCK_FILE, text)
-    return True
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def _write(data: dict) -> None:
+    # 只在 serialized() 内调用；读者不会看到半截 JSON。
+    fs.atomic_write_text(paths.LOCK_FILE, json.dumps(data, ensure_ascii=False, indent=1))
 
 
 class Lock:
@@ -122,35 +135,45 @@ class Lock:
             and d.get("acquired_at") == self.data["acquired_at"] and d.get("token") == self.data.get("token")
 
     def heartbeat(self, step: str | None = None) -> None:
-        if self.released:
-            return
-        d = current()
-        if not self._mine(d):
-            if self.nested:
+        with serialized():
+            if self.released:
                 return
-            print(f"警告：锁已不在本进程手里（{_describe(d) if d else '锁文件不见了'}），重新写入", file=sys.stderr)
-        self.data["heartbeat_at"] = _now().isoformat(timespec="seconds")
-        if step is not None:
-            self.data["step"] = step
-        _write(self.data, exclusive=False)
+            d = current()
+            if not self._mine(d):
+                if self.nested:
+                    return
+                raise LockBusy("锁已不在本进程手里，不能再更新心跳")
+            assert d is not None
+            d["heartbeat_at"] = _now().isoformat(timespec="seconds")
+            if step is not None:
+                d["step"] = step
+            _write(d)
+            self.data = d
 
     def release(self) -> None:
-        if self.released or self.nested:
+        with serialized():
+            if self.released or self.nested:
+                self.released = True
+                return
             self.released = True
-            return
-        self.released = True
-        if self._mine(current()):
-            fs.safe_unlink(paths.LOCK_FILE)
+            if self._mine(current()):
+                fs.safe_unlink(paths.LOCK_FILE)
 
     def rotate_token(self) -> str:
         """换一个新 token 写进 lock.json，返回它（给以后的子进程用）。拿着旧 token 的子进程再拿锁就是"被占用"，
         它们手里的嵌套锁也不会再把旧内容写回来。只有持锁的进程能换。"""
-        if self.nested or self.released:
-            raise RuntimeError("只有持锁的进程能换 token")
-        self.data["token"] = secrets.token_hex(8)
-        self.data["heartbeat_at"] = _now().isoformat(timespec="seconds")
-        _write(self.data, exclusive=False)
-        return self.data["token"]
+        with serialized():
+            if self.nested or self.released:
+                raise RuntimeError("只有持锁的进程能换 token")
+            d = current()
+            if not self._mine(d):
+                raise LockBusy("锁已不在本进程手里，不能再换 token")
+            assert d is not None
+            d["token"] = secrets.token_hex(8)
+            d["heartbeat_at"] = _now().isoformat(timespec="seconds")
+            _write(d)
+            self.data = d
+            return str(d["token"])
 
     def child_env(self) -> dict:
         """子进程的环境变量：带上本锁的 token，子进程里的 maapilot 命令拿到嵌套锁。"""
@@ -165,6 +188,8 @@ class Lock:
             while not stop.wait(interval_s):
                 try:
                     self.heartbeat()
+                except LockBusy:
+                    return
                 except OSError:
                     pass
         t = threading.Thread(target=beat, daemon=True)
@@ -209,22 +234,19 @@ def _busy(d: dict | None, now: datetime) -> str | None:
 
 
 def _try_acquire(owner, job, run_id, ttl_s) -> Lock | str:
-    now = _now()
-    d = current()
-    if d is not None and d.get("host") == _host() and d.get("pid") == os.getpid() and d.get("owner") == owner:
-        return Lock(d, nested=True)                       # 同进程同持有者重入；不同持有者照常视为占用
-    tok = os.environ.get(TOKEN_ENV)
-    if d is not None and tok and d.get("token") == tok and stale_reason(d, now) is None:
-        return Lock(d, nested=True)                       # 父进程的锁（子进程继承）
-    busy = _busy(d, now)
-    if busy:
-        return busy
-    stamp = now.isoformat(timespec="seconds")
-    data = {"owner": owner, "pid": os.getpid(), "host": _host(), "job": job, "run_id": run_id, "step": None,
-            "token": secrets.token_hex(8), "acquired_at": stamp, "heartbeat_at": stamp, "ttl_s": ttl_s}
-    if d is None:
-        if not _write(data, exclusive=True):
-            return "模拟器被占用：另一个进程刚拿到锁"
-    else:
-        _write(data, exclusive=False)
-    return Lock(data)
+    with serialized():
+        now = _now()
+        d = current()
+        if d is not None and d.get("host") == _host() and d.get("pid") == os.getpid() and d.get("owner") == owner:
+            return Lock(d, nested=True)                       # 同进程同持有者重入；不同持有者照常视为占用
+        tok = os.environ.get(TOKEN_ENV)
+        if d is not None and tok and d.get("token") == tok and stale_reason(d, now) is None:
+            return Lock(d, nested=True)                       # 父进程的锁（子进程继承）
+        busy = _busy(d, now)
+        if busy:
+            return busy
+        stamp = now.isoformat(timespec="seconds")
+        data = {"owner": owner, "pid": os.getpid(), "host": _host(), "job": job, "run_id": run_id, "step": None,
+                "token": secrets.token_hex(8), "acquired_at": stamp, "heartbeat_at": stamp, "ttl_s": ttl_s}
+        _write(data)
+        return Lock(data)
