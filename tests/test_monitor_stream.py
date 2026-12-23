@@ -160,6 +160,27 @@ def test_viewers_share_one_encoding(tools, monkeypatch):
     assert wait_for(lambda: enc.closed and st._thread is None)
 
 
+def test_viewer_joining_between_config_and_key_gets_config(tools, monkeypatch):
+    fetch, _ = fake_jar(monkeypatch, b"j")
+    FakeSession.opened = []
+    st = monitor_stream.Streamer(lambda: Connection("x"), fetch=fetch, session=GatedSession)
+    st.prepare()
+    a = st.open()
+    assert wait_for(lambda: FakeSession.opened)
+    enc = FakeSession.opened[0]
+    enc.feed.put(CFG)
+    assert drain(a, 1) == [monitor_stream.frame(*CFG)]
+    b = st.open()
+    try:
+        enc.feed.put(KEY)
+        assert drain(b, 2, timeout=0.5) == [monitor_stream.frame(*p) for p in (CFG, KEY)]
+    finally:
+        st.release(a)
+        st.release(b)
+        enc.feed.put(D1)
+        assert wait_for(lambda: enc.closed and st._thread is None)
+
+
 def test_late_viewer_restarts_a_long_encoding(tools, monkeypatch):
     fetch, _ = fake_jar(monkeypatch, b"j")
     monkeypatch.setattr(monitor_stream, "REPLAY_MAX", 2)
