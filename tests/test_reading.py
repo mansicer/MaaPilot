@@ -27,6 +27,17 @@ def test_best_word(text, vocab, want):
     assert reading.best_word(text, vocab) == want
 
 
+def test_best_word_prunes_only_impossible_candidates(monkeypatch):
+    calls = []
+    distance = reading.substring_distance
+    monkeypatch.setattr(reading, "substring_distance", lambda t, w: calls.append(w) or distance(t, w))
+    assert reading.best_word("乙丙", ["甲乙丙", "甲乙丙", "乙丁", "乙丙丁戊", "戊己丙"]) == "甲乙丙"
+    assert calls == ["甲乙丙"]
+    assert reading.matches("很长的前缀乙丙后缀", "甲乙丙")
+    assert not reading.matches("甲乙丙", "甲乙", ["甲乙丙"])
+    assert reading.matches("甲乙丙", "乙丙", ["甲乙"])  # 原样同长度，目标在前
+
+
 def test_matches_needs_the_word_to_win():
     assert reading.matches("川练中", "训练中", ["训练完成"])
     assert not reading.matches("训练完成", "训练中", ["训练完成"])

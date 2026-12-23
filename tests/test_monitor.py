@@ -415,6 +415,70 @@ def test_alerts_things_worth_knowing(private, monkeypatch):
     assert monitor.alerts() == []
 
 
+def test_offline_frame_cache(private, monkeypatch):
+    screen = monitor.Screen(interval=0)
+    monkeypatch.setattr(screen, "_live", lambda: None)
+    calls = []
+    monkeypatch.setattr(monitor, "_encode_file", lambda path: calls.append(path) or path.read_bytes())
+    paths.SHOTS.mkdir(parents=True)
+    shot = paths.SHOTS / "old.PNG"
+    shot.write_bytes(b"old")
+
+    def capture():
+        screen.tick()
+        return screen.snapshot()
+
+    first = capture()
+    assert first[0] == b"old" and first[1]["source"] == "file"
+    assert capture() == first and calls == [shot]
+    shot.write_bytes(b"changed")
+    assert capture()[0] == b"changed"
+    screen.reconnect()
+    assert capture()[0] == b"changed" and len(calls) == 3
+    shot.unlink()
+    assert capture()[1]["source"] == "none"
+    paths.DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+    other = paths.DEBUG_DIR / "new.jpg"
+    other.write_bytes(b"new")
+    assert capture()[0] == b"new" and calls[-1] == other
+
+
+def test_poll_samples_expire_independently(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from maapilot.tools import panels
+
+    clock = SimpleNamespace(now=0)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(monitor, "time", clock)
+    monkeypatch.setattr(monitor, "state", lambda *_: {"screen": {}, "now": clock.now})
+    monkeypatch.setattr(panels, "api", lambda: {"now": clock.now})
+    handler = monitor.make_handler(monitor.Screen(), None)
+
+    def poll(endpoint):
+        request = handler.__new__(handler)  # 只测分派和采样，不开端口
+        request.headers = {"Host": "localhost"}
+        request.path = "/api/" + endpoint
+        replies = []
+        request._send = lambda code, body, mime: replies.append(json.loads(body))
+        request.do_GET()
+        return replies[0]["now"]
+
+    assert poll("state") == poll("panels") == 0
+    clock.now = 0.5
+    assert poll("state") == poll("panels") == 0
+    # 同一服务新开的推送连接也应复用轮询样本；只运行一轮。
+    stream = Mock(server=SimpleNamespace(closing=False))
+    clock.sleep = lambda _: setattr(stream.server, "closing", True)
+    handler._events(stream)
+    assert [json.loads(call.args[0].splitlines()[1][6:])["now"]
+            for call in stream.wfile.write.call_args_list] == [0, 0]
+    clock.now = monitor.EVENTS_STATE_EVERY
+    assert poll("state") == clock.now and poll("panels") == 0
+    clock.now = monitor.EVENTS_PANELS_EVERY
+    assert poll("state") == poll("panels") == clock.now
+
+
 def test_events_push_state_and_panels_then_only_changes(private, tmp_path, monkeypatch):
     _alerts_env(monkeypatch)
     monkeypatch.setattr(monitor, "EVENTS_STATE_EVERY", 0.05)

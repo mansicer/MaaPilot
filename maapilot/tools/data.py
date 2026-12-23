@@ -211,11 +211,9 @@ def cmd_operator(args):
 def _stage_code(stage_id: str) -> str:
     """stage_table 的关卡 id → 关卡号（如 main_02-05 → 2-5）；认不出原样返回。"""
     try:
-        import json
-        from maapilot import paths
-        st = json.loads((paths.DATA / "stage_table.json").read_text(encoding="utf-8"))
-        return (st.get("stages") or {}).get(stage_id, {}).get("code") or stage_id
-    except (OSError, ValueError, AttributeError):
+        from maapilot.knowledge import stages
+        return stages._stage_table().get(stage_id, {}).get("code") or stage_id
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return stage_id
 
 

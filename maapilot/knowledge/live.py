@@ -16,6 +16,7 @@ from pathlib import Path
 
 from maapilot import paths
 from maapilot.knowledge import sources
+from maapilot.knowledge._json import cached_json
 from maapilot.knowledge.sources import UpstreamFormat, need, need_keys
 
 PENGUIN_HOSTS = ("https://penguin-stats.io", "https://penguin-stats.cn")
@@ -224,7 +225,7 @@ def _known_items() -> set[str]:
 
 def _read_json(path: Path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return cached_json(path)
     except (OSError, ValueError):
         return None
 
@@ -252,8 +253,8 @@ def load(server: str = "CN", *, now: datetime | None = None) -> Live | None:
     values, values_at = None, None
     if server in VALUES_SERVERS:
         values_at = _fetched_at(manifest, VALUES_FILE)
-        raw = _read_json(d / VALUES_FILE)
         if values_at is not None and t - values_at <= timedelta(days=VALUES_MAX_AGE_D):
+            raw = _read_json(d / VALUES_FILE)
             try:
                 check_values(raw)
                 values = parse_values(raw, known_items=known_items)

@@ -63,11 +63,13 @@ def goto_workshop(g: Game) -> None:
     从首页出发就进不去：首页没有抽屉，那个位置一直是月签到的图标（nav.open_drawer 一直知道这件事），不是版本更新改的。"""
     from maapilot.crew import nav
     for _attempt in range(4):
-        if g.find(r"离开罗德岛基建", (300, 260, 700, 80)):     # "leave the base?" prompt: stay
+        img = g.screencap()
+        if g.find(r"离开罗德岛基建", (300, 260, 700, 80), img):  # "leave the base?" prompt: stay
             g.tap(443, 495, delay=2.0)
-        if g.find(r"加工份数", (1040, 400, 140, 50)):
+            img = g.screencap()
+        if g.find(r"加工份数", (1040, 400, 140, 50), img):
             return
-        hit = g.find(r"点击进行加工", (0, 660, 200, 50))
+        hit = g.find(r"点击进行加工", (0, 660, 200, 50), img)
         if hit:
             g.tap_hit(hit, delay=3)
             g.wait(r"加工份数", (1040, 400, 140, 50))
@@ -226,9 +228,10 @@ def set_count(g: Game, name: str, n: int) -> None:
 def _back_to_workshop(g: Game) -> bool:
     """加工完回到加工站：关掉"获得物资"（和别的认得的遮挡），看到"加工份数"为止。"""
     for _ in range(10):
-        if g.find(r"加工份数", (1040, 400, 140, 50)):
+        img = g.screencap()
+        if g.find(r"加工份数", (1040, 400, 140, 50), img):
             return True
-        if overlays.dismiss(g):
+        if overlays.dismiss(g, img):
             continue
         g.tap(640, 650, delay=1.5)
     return False

@@ -13,41 +13,42 @@ import os
 import sys
 import time
 import traceback
+from collections.abc import Iterable
 
 from maapilot import cliutil
 from maapilot.cliutil import BAD_REQUEST, FAILED, CliError
 
 # 命令组 → 模块。tools/ 是工具（builder A），flows/ 是流程（builder B）。
-GROUPS = [
-    "maapilot.tools.doctor",
-    "maapilot.tools.screen",
-    "maapilot.tools.input",
-    "maapilot.tools.maa_cmd",
-    "maapilot.tools.state",
-    "maapilot.tools.data",
-    "maapilot.tools.calc",
-    "maapilot.tools.lock_cmd",
-    "maapilot.tools.guard",
-    "maapilot.tools.skland_cmd",
-    "maapilot.tools.game",
-    "maapilot.tools.copilot_cmd",
-    "maapilot.tools.news_cmd",
-    "maapilot.tools.host_cmd",
-    "maapilot.tools.tools_cmd",
-    "maapilot.tools.update_cmd",
-    "maapilot.tools.memory",
-    "maapilot.tools.feedback",
-    "maapilot.tools.monitor",
-    "maapilot.tools.panels",
-    "maapilot.tools.plugin_cmd",
-    "maapilot.tools.dev_cmd",            # 开发用（dev rules），不给用户的 agent
-    "maapilot.flows.goals",
-    "maapilot.flows.daily",
-    "maapilot.flows.op",
-    "maapilot.flows.craft",
-    "maapilot.flows.report",
-    "maapilot.flows.reset",
-]
+GROUPS = {
+    "doctor": "maapilot.tools.doctor",
+    "screen": "maapilot.tools.screen",
+    "input": "maapilot.tools.input",
+    "maa": "maapilot.tools.maa_cmd",
+    "state": "maapilot.tools.state",
+    "data": "maapilot.tools.data",
+    "calc": "maapilot.tools.calc",
+    "lock": "maapilot.tools.lock_cmd",
+    "guard": "maapilot.tools.guard",
+    "skland": "maapilot.tools.skland_cmd",
+    "game": "maapilot.tools.game",
+    "copilot": "maapilot.tools.copilot_cmd",
+    "news": "maapilot.tools.news_cmd",
+    "host": "maapilot.tools.host_cmd",
+    "tools": "maapilot.tools.tools_cmd",
+    "update": "maapilot.tools.update_cmd",
+    "memory": "maapilot.tools.memory",
+    "feedback": "maapilot.tools.feedback",
+    "monitor": "maapilot.tools.monitor",
+    "panel": "maapilot.tools.panels",
+    "plugin": "maapilot.tools.plugin_cmd",
+    "dev": "maapilot.tools.dev_cmd",  # 开发用（dev rules），不给用户的 agent
+    "goals": "maapilot.flows.goals",
+    "daily": "maapilot.flows.daily",
+    "op": "maapilot.flows.op",
+    "craft": "maapilot.flows.craft",
+    "report": "maapilot.flows.report",
+    "reset": "maapilot.flows.reset",
+}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -58,10 +59,25 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """完整命令树，供帮助、权限校验和命令枚举使用。"""
+    return _build_parser(GROUPS.values())
+
+
+def _parser_for(argv: list[str]) -> argparse.ArgumentParser:
+    # 只在首参数确定是命令时走捷径。全局选项混用、未知命令等交给完整解析器，
+    # 保留 argparse 的选项缩写、帮助文本和错误里的候选列表。
+    if argv and argv[0] in GROUPS:
+        return _build_parser((GROUPS[argv[0]],))
+    if not argv or argv == ["--version"]:
+        return _build_parser(())
+    return build_parser()
+
+
+def _build_parser(modules: Iterable[str]) -> argparse.ArgumentParser:
     p = _Parser(prog="maapilot", description="明日方舟账号助手的命令行工具（输出一律 JSON）")
     p.add_argument("--version", action="store_true", help="MaaPilot 的版本（和当前提交）")
     sub = p.add_subparsers(dest="group", metavar="<命令>", parser_class=_Parser)
-    for mod in GROUPS:
+    for mod in modules:
         importlib.import_module(mod).register(sub)
     return p
 
@@ -136,7 +152,7 @@ def _main(argv: list[str], out_fd: int | None) -> int:
     from maapilot.tools import common
     common._recorded.clear()
     try:
-        parser = build_parser()
+        parser = _parser_for(argv)
         args, extra = parser.parse_known_args(argv)
         if extra and not getattr(args, "accepts_extra", False):
             parser.error(f"unrecognized arguments: {' '.join(extra)}")

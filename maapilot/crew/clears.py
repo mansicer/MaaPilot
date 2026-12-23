@@ -116,6 +116,19 @@ def match(img: np.ndarray, name: str, roi=FULL_ROI) -> tuple[float, tuple[int, i
     return float(res[dy, dx]), (x + int(dx), y + int(dy), tw, th)
 
 
+def _fft_size(n: int) -> int:
+    """上取整到质因子只有 2、3、5 的长度，避免大素数长度的慢变换。"""
+    while n > 0:
+        rest = n
+        for factor in (2, 3, 5):
+            while rest % factor == 0:
+                rest //= factor
+        if rest == 1:
+            return n
+        n += 1
+    raise ValueError("empty FFT dimension")
+
+
 def ccoeff_normed(img: np.ndarray, tpl: np.ndarray) -> np.ndarray:
     """OpenCV matchTemplate(TM_CCOEFF_NORMED) 的 numpy 版（多通道合在一起算，同 OpenCV）：
     不用 cv2，是因为 macOS 上 cv2 和 MaaFramework 各带一份 OpenCV，一起加载时 objc 会报类重复。
@@ -130,7 +143,9 @@ def ccoeff_normed(img: np.ndarray, tpl: np.ndarray) -> np.ndarray:
     oh, ow = H - th + 1, W - tw + 1
     t0 = tpl - tpl.mean(axis=(0, 1))                    # 模板去均值（每个通道）
     tnorm2 = float((t0 ** 2).sum())
-    fh, fw = H + th - 1, W + tw - 1
+    # 只取模板完整落在图内的窗口。循环卷积折回的尾部只影响前 th-1 行或 tw-1 列，
+    # 都在下面的切片之外，所以变换尺寸覆盖原图即可，不必补到全卷积长度。
+    fh, fw = _fft_size(H), _fft_size(W)
     num = np.zeros((oh, ow))
     win2 = np.zeros((oh, ow))                           # 窗口去均值后的平方和
     for c in range(C):

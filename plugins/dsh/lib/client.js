@@ -11,6 +11,36 @@ const React=require(`react`);
 const h=React.createElement;
 const {useState,useEffect,useRef,useCallback}=React;
 
+// Network chunks can split both the five-byte header and the payload. Copy each
+// fragmented payload into one bounded allocation; complete frames use a view.
+function videoPackets(){
+  const header=new Uint8Array(5), view=new DataView(header.buffer);
+  let used=0,frame=null,written=0;
+  return function* feed(chunk){
+    let i=0;
+    while(i<chunk.length){
+      if(used<5){
+        const take=Math.min(5-used,chunk.length-i);
+        header.set(chunk.subarray(i,i+take),used);used+=take;i+=take;
+        if(used<5)return;
+        const n=view.getUint32(0);
+        if(n>8*1024*1024){yield null;return}
+        if(n<=chunk.length-i){
+          yield [header[4],chunk.subarray(i,i+n)];
+          i+=n;used=0;continue;
+        }
+        frame=new Uint8Array(n);written=0;
+      }
+      const take=Math.min(frame.length-written,chunk.length-i);
+      frame.set(chunk.subarray(i,i+take),written);written+=take;i+=take;
+      if(written===frame.length){
+        yield [header[4],frame];
+        frame=null;used=0;
+      }
+    }
+  };
+}
+
 /** Implementation identity and keyed Slot key (the package name). */
 const MAAPILOT_ID=`dsh-maapilot`;
 /** Tab kind: what `ctx.sidebarRight.openTab('maapilot')` names. */
@@ -695,17 +725,7 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
       if(kind===2&&dec.decodeQueueSize>30)return;     // can't keep up: drop deltas rather than fall further behind
       dec.decode(new EncodedVideoChunk({type:kind===1?`key`:`delta`,timestamp:ts+=1,data:kind===1?join([config,data]):data}));
     };
-    let buf=new Uint8Array(0);                        // the frame not fully received yet
-    const feed=chunk=>{
-      const d=buf.length?join([buf,chunk]):chunk;let i=0;
-      while(d.length-i>=5){
-        const n=((d[i]<<24)|(d[i+1]<<16)|(d[i+2]<<8)|d[i+3])>>>0;
-        if(d.length-i-5<n)break;
-        onFrame(d[i+4],d.subarray(i+5,i+5+n));
-        i+=5+n;
-      }
-      buf=d.slice(i);
-    };
+    const feed=videoPackets();
     try{
       const r=await fetch(API+`stream`,Object.assign({signal:ctl.signal},FETCH));
       if(!r.ok){let t=``;try{t=await r.text()}catch{}stop(t.trim().slice(0,200)||`视频流开不了（${r.status}）`);return}
@@ -713,7 +733,10 @@ function MaaPilotBody({ctx,sessionId,inputActions,useInput}){
       for(;;){
         const {value,done:end}=await rd.read();
         if(end||done)break;
-        feed(value);
+        for(const packet of feed(value)){
+          if(!packet){stop(`视频帧过大`);return}
+          onFrame(...packet);
+        }
       }
       stop(`视频流断了，先用截图`);
     }catch(e){stop(`视频流断了：`+(e&&e.message||e))}
@@ -989,6 +1012,6 @@ function apply(ctx){
 
 exports.apply=apply;exports.inject=inject;exports.MAAPILOT_KIND=MAAPILOT_KIND;
 // Pure helpers, for plugins/dsh/test (Node): no DOM, no React rendering.
-exports.__test={parseLayout,fullOrder,shownIds,movePanel,placePanel,removePanel,addPanel,toggleFolded,pruneLayout,cleanPanels,
+exports.__test={videoPackets,parseLayout,fullOrder,shownIds,movePanel,placePanel,removePanel,addPanel,toggleFolded,pruneLayout,cleanPanels,
   layoutMode,goalPct,goalLine,scheduleSummary,panelSummary,label,keyArg,dayWord,sanityEst,sanityNow,liveEvents,eventWhen,frozenText,clockSkew,feedPlan,sseJson,liveSource,shotWanted,since,INFO_MIN,SIDE_MIN};
 return module.exports}});
