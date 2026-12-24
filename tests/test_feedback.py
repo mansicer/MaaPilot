@@ -215,6 +215,34 @@ def test_send_uploads_exactly_the_bundle(capsys, session, monkeypatch):
     assert rc == 2 and env["error"]["code"] == "already_sent"
 
 
+def test_send_uses_same_snapshot_after_digest_check(capsys, session, monkeypatch):
+    srv = Server()
+    monkeypatch.setattr(feedback, "http_post", srv)
+    d = draft(capsys, session)
+    before = (bundle(d["id"]) / "session.md").read_bytes()
+    old_info = json.loads((bundle(d["id"]) / "feedback.json").read_bytes())
+    pack = feedback._pack
+
+    def change_during_pack(snapshot):
+        # 另一个进程恰好在 digest 核对之后修改本机草稿。
+        (bundle(d["id"]) / "session.md").write_text("new", encoding="utf-8")
+        (bundle(d["id"]) / "feedback.json").write_text(json.dumps({**old_info, "text": "new"}), encoding="utf-8")
+        return pack(snapshot)
+
+    monkeypatch.setattr(feedback, "_pack", change_during_pack)
+    rc, env = run(capsys, "feedback", "send", d["id"], "--digest", d["digest"])
+    assert rc == 0, env
+    _, body, headers = srv.calls[0]
+    boundary = headers["Content-Type"].split("boundary=")[1].encode()
+    parts = body.split(b"--" + boundary)
+    manifest = json.loads(parts[1].split(b"\r\n\r\n", 1)[1].rstrip(b"\r\n"))
+    blob = parts[2].split(b"\r\n\r\n", 1)[1][:-2]
+    assert manifest["preview"] == old_info["text"] and manifest["digest"] == d["digest"]
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.read("session.md") == before
+        assert json.loads(z.read("feedback.json")) == old_info
+
+
 def test_send_refuses_a_draft_changed_after_the_user_saw_it(capsys, session, monkeypatch):
     monkeypatch.setattr(feedback, "http_post", lambda *a, **k: pytest.fail("不该发"))
     d = draft(capsys, session)
