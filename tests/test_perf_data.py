@@ -86,6 +86,59 @@ def test_live_reuses_json_not_mutable_results(tmp_path, monkeypatch):
     assert live.load(now=now).rates["s"]["i"] == 1
 
 
+
+def test_live_snapshot_reuses_json_and_invalidates_on_atomic_replace(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "DATA", tmp_path)
+    monkeypatch.setattr(live, "_known_stages", lambda: {"s"})
+    monkeypatch.setattr(live, "_known_items", lambda: {"i"})
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    row = {"stageId": "s", "itemId": "i", "times": 100, "quantity": 50, "end": None}
+    stage = {"stageId": "s", "apCost": 10, "existence": {"CN": {"exist": True}}}
+    values = {"code": 200, "data": [{"itemId": "i", "itemValueAp": 3}]}
+    penguin = live._penguin_snapshot("CN")
+    yituliu = live.live_dir() / live.VALUES_SNAPSHOT
+    stamp = {"fetched_at": now.isoformat()}
+    live._write_atomic(penguin, stamp, {"matrix": {"matrix": [row]}, "stages": [stage]})
+    live._write_atomic(yituliu, stamp, values)
+
+    reader = Mock(wraps=live._decode_snapshot)
+    monkeypatch.setattr(live, "_decode_snapshot", reader)
+    assert set(live.ages(now=now).values()) == {0}
+    reader.assert_not_called()
+    first = live.load(now=now)
+    first.rates["s"].clear()
+    first.values.clear()
+    again = live.load(now=now)
+    assert again.rates == {"s": {"i": .5}} and again.values == {"i": 3}
+    assert reader.call_count == 2
+
+    later = now + timedelta(hours=1)
+    live._write_atomic(penguin, {"fetched_at": later.isoformat()}, {"matrix": {"matrix": [{**row, "quantity": 90}]}, "stages": [stage]})
+    fresh = live.load(now=later)
+    assert fresh.matrix_at == later and fresh.rates == {"s": {"i": .9}}
+    assert reader.call_count == 3
+    assert live.load(now=now + timedelta(days=8)).values is None
+    assert reader.call_count == 3
+
+
+def test_live_does_not_decode_stale_snapshot_payload(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "DATA", tmp_path)
+    monkeypatch.setattr(live, "_known_stages", lambda: {"s"})
+    monkeypatch.setattr(live, "_known_items", lambda: {"i"})
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    stamp = {"fetched_at": now.isoformat()}
+    row = {"stageId": "s", "itemId": "i", "times": 100, "quantity": 50, "end": None}
+    stage = {"stageId": "s", "apCost": 10, "existence": {"CN": {"exist": True}}}
+    penguin = live._penguin_snapshot("CN")
+    live._write_atomic(penguin, stamp, {"matrix": {"matrix": [row]}, "stages": [stage]})
+    live._write_atomic(live.live_dir() / live.VALUES_SNAPSHOT, stamp, {"code": 200, "data": []})
+    reader = Mock(wraps=live._decode_snapshot)
+    monkeypatch.setattr(live, "_decode_snapshot", reader)
+    stale = live.load(now=now + timedelta(days=8))
+    assert stale.values is None and stale.values_at == now
+    reader.assert_called_once_with(penguin)
+
+
 def test_episode_index_and_drops_share_table(monkeypatch):
     reward = {"id": "item", "type": "MATERIAL", "dropType": "NORMAL"}
     row = {"stageId": "main_01-01", "zoneId": "z", "stageType": "MAIN", "code": "1-1",

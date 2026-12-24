@@ -15,11 +15,11 @@ def version(path: Path) -> tuple[int, int, int]:
 
 
 @lru_cache(maxsize=4)
-def _cached(path: Path, stamp: tuple[int, int, int]):
-    return read_json(path)
+def _cached(path: Path, stamp: tuple[int, int, int], reader=None):
+    return (reader or read_json)(path)
 
 
-def cached_json(path: Path):
-    """只供内部只读使用；解析失败不缓存，返回给调用方的结果应另行构造。"""
+def cached_json(path: Path, *, reader=None):
+    """只供内部只读使用；解析失败不缓存，返回给调用方的结果应另行构造。可指定一次读完的快照解析器。"""
     path = path.absolute()
-    return _cached(path, version(path))
+    return _cached(path, version(path), reader)
