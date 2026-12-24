@@ -26,18 +26,19 @@ def cmd_status(args):
 def cmd_release(args):
     """只删残留的锁；有效的锁退出码 4。"""
     from maapilot.crew import lock
-    d = lock.current()
-    if d is None:
-        return {"released": False, "detail": "没有锁"}
-    why = lock.stale_reason(d)
-    if why is None:
-        raise CliError("busy", f"锁还有效：{d.get('job') or d.get('owner')}（pid {d.get('pid')}）在用模拟器",
-                       hint="等它结束；maapilot lock status 看是谁", exit=BUSY, data={"holder": _public(d)})
-    try:
-        paths.LOCK_FILE.unlink()
-    except FileNotFoundError:
-        pass
-    return {"released": True, "detail": why, "was": _public(d)}
+    with lock.serialized():
+        d = lock.current()
+        if d is None:
+            return {"released": False, "detail": "没有锁"}
+        why = lock.stale_reason(d)
+        if why is None:
+            raise CliError("busy", f"锁还有效：{d.get('job') or d.get('owner')}（pid {d.get('pid')}）在用模拟器",
+                           hint="等它结束；maapilot lock status 看是谁", exit=BUSY, data={"holder": _public(d)})
+        try:
+            paths.LOCK_FILE.unlink()
+        except FileNotFoundError:
+            pass
+        return {"released": True, "detail": why, "was": _public(d)}
 
 
 def register(sub) -> None:

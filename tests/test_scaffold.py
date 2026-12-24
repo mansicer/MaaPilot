@@ -87,3 +87,46 @@ def test_lock_child_inherits(monkeypatch):
         monkeypatch.undo()
         lk.release()
     assert lock.current() is None
+
+
+def test_stale_owner_cannot_rewrite_takeover(monkeypatch):
+    from datetime import timedelta
+    from maapilot.crew import lock
+    old = lock.acquire("old")
+    then = lock._now() + timedelta(seconds=old.data["ttl_s"] + 1)
+    monkeypatch.setattr(lock, "_now", lambda: then)
+    new = lock.acquire("new")
+    try:
+        with pytest.raises(lock.LockBusy):
+            old.heartbeat()
+        with pytest.raises(lock.LockBusy):
+            old.rotate_token()
+        old.release()
+        assert lock.current()["token"] == new.data["token"]
+    finally:
+        new.release()
+
+
+def test_concurrent_stale_takeover_has_one_winner(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from threading import Barrier
+    from maapilot.crew import lock
+    old = lock.acquire("old")
+    then = lock._now() + timedelta(seconds=old.data["ttl_s"] + 1)
+    monkeypatch.setattr(lock, "_now", lambda: then)
+    start = Barrier(2)
+
+    def acquire(owner):
+        start.wait(timeout=3)
+        try:
+            return lock.acquire(owner)
+        except lock.LockBusy:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(acquire, ("a", "b")))
+    winners = [result for result in results if result is not None]
+    assert len(winners) == 1
+    assert lock.current()["token"] == winners[0].data["token"]
+    winners[0].release()
