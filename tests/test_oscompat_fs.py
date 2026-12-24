@@ -283,3 +283,21 @@ def test_ccoeff_normed_finds_template():
     assert (dy, dx) == (20, 30) and abs(res[dy, dx] - 1) < 1e-6
     flat = np.full((20, 20, 3), 7, dtype=np.uint8)
     assert (clears.ccoeff_normed(flat, flat[:5, :5]) == 0).all()     # 方差为 0 的窗口记 0
+
+
+@pytest.mark.parametrize("shape, size", [((12, 15), (4, 6)), ((13, 17, 3), (7, 8)), ((9, 11, 3), (9, 11))])
+def test_ccoeff_valid_windows_match_direct_calculation(shape, size):
+    """不补齐全卷积后，逐窗口验证四边也没有循环混叠，覆盖灰度、彩色和等大模板。"""
+    np = pytest.importorskip("numpy")
+    from maapilot.crew import clears
+
+    img = np.random.default_rng(12).integers(0, 256, shape, dtype=np.uint8)
+    h, w = size
+    tpl = img[-h:, -w:].copy()
+    t = tpl - tpl.mean(axis=(0, 1))
+    expected = np.empty((shape[0] - h + 1, shape[1] - w + 1))
+    for y, x in np.ndindex(expected.shape):
+        a = img[y:y + h, x:x + w]
+        a = a - a.mean(axis=(0, 1))
+        expected[y, x] = (a * t).sum() / np.sqrt((a * a).sum() * (t * t).sum())
+    np.testing.assert_allclose(clears.ccoeff_normed(img, tpl), expected, atol=1e-12, rtol=1e-12)

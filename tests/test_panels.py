@@ -146,6 +146,45 @@ def test_api_shape_with_nothing():
     assert panels.api() == {"builtin": {"sanity": None, "events": None}, "custom": []}
 
 
+def test_snapshots_shared_only_within_one_render(monkeypatch, now, names):
+    from collections import Counter
+    from unittest.mock import Mock
+
+    from maapilot.flows import goals
+    from maapilot.tools import calc, common
+
+    _goals(now + timedelta(days=3))
+    _state("sanity.json", {"at": _iso(now), "current": 10, "max": 130})
+    _state("depot.json", {"items": {"30115": 8, "4001": 300}})
+    panels.add("一", ["理智=sanity", "剿灭=annihilation", "材料=depot:聚合剂", "练度=operator:遥", "状态=goal:遥"])
+    panels.add("二", ["钱=depot:龙门币", "练度=operator:重岳", "进展=goal-note:遥", "目标=goal:重岳"])
+
+    reads = Counter()
+    read_json = common.read_json
+
+    def counted(path, *args, **kwargs):
+        reads[path.name] += 1
+        return read_json(path, *args, **kwargs)
+
+    monkeypatch.setattr(common, "read_json", counted)
+    monkeypatch.setattr(goals, "load", Mock(wraps=goals.load))
+    monkeypatch.setattr(calc, "box_snapshot", Mock(side_effect=ValueError))
+    monkeypatch.setattr(panels, "annihilation", Mock(return_value=None))
+    first, second = panels.api()["custom"]
+    assert [r["value"] for r in first["rows"]][1:4] == [None, "8", None]
+    assert [r["value"] for r in second["rows"]] == ["300", None, "还差聚合剂 4，等加工站", "已完成"]
+    assert reads["sanity.json"] == reads["depot.json"] == 1
+    assert [c.args[0] for c in goals.load.call_args_list] == [paths.GOALS, paths.GOALS_DONE]
+    calc.box_snapshot.assert_called_once()
+    panels.annihilation.assert_called_once()
+
+    _state("depot.json", {"items": {"30115": 9}})
+    calc.box_snapshot.side_effect = None
+    calc.box_snapshot.return_value = ({"遥": {"elite": 2}}, None)
+    assert [r["value"] for r in panels.api()["custom"][0]["rows"]][2:4] == ["9", "精2"]
+    assert reads["depot.json"] == calc.box_snapshot.call_count == 2
+
+
 def test_a_broken_source_does_not_break_the_others(monkeypatch, now, names):
     _state("sanity.json", {"at": _iso(NOW), "current": 10, "max": 130})
     _state("news.json", "不是对象")

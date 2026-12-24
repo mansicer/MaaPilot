@@ -20,6 +20,7 @@ from pathlib import Path
 
 from maapilot import paths
 from maapilot.knowledge import sources
+from maapilot.knowledge._json import read_json
 from maapilot.knowledge.sources import UpstreamFormat, need, need_keys
 
 REQUIRED_TABLES: tuple[str, ...] = (
@@ -104,7 +105,7 @@ def read_manifest() -> dict:
     p = manifest_path()
     if not p.exists():
         return {}
-    return json.load(open(p, encoding="utf-8"))
+    return read_json(p)
 
 
 def write_manifest(manifest: dict) -> None:

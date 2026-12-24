@@ -44,7 +44,7 @@ BIT_RATE = 2_000_000
 MAX_SIZE = 1280                        # 长边，和参考坐标系一样大
 MAX_VIEWERS = 16                       # 大家共用一路编码；这个上限只防线程开太多
 REPLAY_MAX = 150                       # 新观看者：上一个关键帧以来不超过这么多帧（30 帧约 5 秒）就补发，多了让编码重来
-QUEUE_MAX = 90                         # 一位观看者积压这么多帧（约 3 秒）还没写出去 → 断开它（网页 10 秒后重连）
+QUEUE_MAX = 90                         # 一位观看者积压这么多实时帧（约 3 秒，不含补发）还没写出去 → 断开它（网页 10 秒后重连）
 CONNECT_TIMEOUT = 8.0                  # 服务端起来、送出第一段数据最多等这么久
 STALL_TIMEOUT = 5.0                    # 连上以后这么久收不到数据 → 当作断了（画面不动时 scrcpy 也每 0.1 秒重发一帧）
 ADB_TIMEOUT = 15.0
@@ -247,6 +247,7 @@ class Viewer:
 
     def __init__(self):
         self.q: queue.Queue = queue.Queue()
+        self.live_sent = 0                  # 已入队的实时帧总数，只需数到 QUEUE_MAX
 
 
 class Streamer:
@@ -296,12 +297,15 @@ class Streamer:
                 raise StreamError(f"同时看视频流的最多 {MAX_VIEWERS} 个")
             v = Viewer()
             running = self._thread is not None
-            if running and self._config is not None and isinstance(self._gop, list) and self._gop:
-                for f in (self._config, *self._gop):
-                    v.q.put(f)
-            elif running and self._gop is False:
+            if running and self._gop is False:
                 self._restart = True
-            # 其余情况（这一路刚开、关键帧还没到）：等着，关键帧来了一起收到
+            elif running and self._config is not None:
+                # CONFIG 可能已到、KEY 还未到：先补上配置，后续关键帧才能解码。
+                v.q.put(self._config)
+                if isinstance(self._gop, list):
+                    for f in self._gop:
+                        v.q.put(f)
+            # 这一路刚开、还没有配置帧：等着，配置和关键帧来了一起收到
             self._viewers.add(v)
             if not running:
                 self._thread = threading.Thread(target=self._run, name="monitor-stream", daemon=True)
@@ -370,11 +374,14 @@ class Streamer:
                 if len(self._gop) > REPLAY_MAX:
                     self._gop = False
             for v in list(self._viewers):
-                if v.q.qsize() >= QUEUE_MAX:
+                # 补发只在队首。实时帧发够 QUEUE_MAX 后，队列若仍有这么多帧，末尾必有 QUEUE_MAX 个实时帧。
+                if v.live_sent < QUEUE_MAX:
+                    v.live_sent += 1
+                elif v.q.qsize() >= QUEUE_MAX:
                     self._viewers.discard(v)
                     v.q.put(None)
-                else:
-                    v.q.put(f)
+                    continue
+                v.q.put(f)
             return bool(self._viewers) and not self._restart
 
     def _end_all(self) -> None:

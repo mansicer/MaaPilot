@@ -18,12 +18,13 @@ import os
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from maapilot.knowledge import sources
+from maapilot.knowledge._json import version
 from maapilot.knowledge.sources import UpstreamFormat, need, need_keys
 
 ACTIVITY_FILE_ENV = "MAAPILOT_MAA_ACTIVITY_FILE"
@@ -95,7 +96,7 @@ class Activity:
     stages: tuple[str, ...] = ()     # 能导航的关在 stage_table 里的 stageId（map_stages 之后才有）
     zone_ids: tuple[str, ...] = ()   # 故意留空：同一活动里没列出的关不能导航
 
-    @property
+    @cached_property
     def prefixes(self) -> frozenset[str]:
         """关卡编号前缀（YW）。复刻的键是 SSReopen，前缀从列出的关里取。"""
         out = {v.split("-", 1)[0] for v in self.listed if not v.startswith(REOPEN_PREFIX)}
@@ -159,15 +160,15 @@ def parse(doc: dict, server: str = "Official") -> list[Activity]:
     return out
 
 
-def _mtime(p: Path) -> float | None:
+def _mtime(p: Path) -> tuple[int, int, int] | None:
     try:
-        return p.stat().st_mtime
+        return version(p)
     except OSError:
         return None
 
 
 @lru_cache(maxsize=4)
-def _load(path: str, mtime: float, server: str) -> tuple[tuple[Activity, ...], str | None]:
+def _load(path: str, mtime: tuple[int, int, int], server: str) -> tuple[tuple[Activity, ...], str | None]:
     """→ (活动, 格式问题)。格式对不上：记进 sources.json，能解析的条目照样给（why_not 会带上这条问题）。"""
     try:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -198,7 +199,7 @@ def check_tasks(doc) -> frozenset[str]:
 
 
 @lru_cache(maxsize=4)
-def _task_names(path: str, mtime: float) -> frozenset[str]:
+def _task_names(path: str, mtime: tuple[int, int, int]) -> frozenset[str]:
     try:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
         names = check_tasks(doc)
@@ -216,13 +217,15 @@ def available() -> bool:
     return _mtime(activity_file()) is not None
 
 
-def activities(server: str | None = None) -> list[Activity]:
-    """文件里这个服务器的全部活动关（不管开没开），已对上 stage_table。没有文件 → []。"""
+def _activities(server: str | None) -> tuple[Activity, ...]:
     p = activity_file()
     m = _mtime(p)
-    if m is None:
-        return []
-    return [map_stages(a) for a in _load(str(p), m, server or _server())[0]]
+    return () if m is None else _load(str(p), m, server or _server())[0]
+
+
+def activities(server: str | None = None) -> list[Activity]:
+    """文件里这个服务器的全部活动关（不管开没开），已对上 stage_table。没有文件 → []。"""
+    return [map_stages(a) for a in _activities(server)]
 
 
 def problem(server: str | None = None) -> str | None:
@@ -246,22 +249,26 @@ def _at(at) -> datetime:
     return at
 
 
+@lru_cache(maxsize=4)
+def _tasks_by_prefix(path: str, stamp: tuple[int, int, int]) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for name in _task_names(path, stamp):
+        code, _, tail = name.partition("@")
+        if tail == "SideStoryStage":
+            out.setdefault(code.split("-", 1)[0], set()).add(code)
+    return out
+
+
 def supported_values(a: Activity) -> frozenset[str]:
     """MAA 能导航的关：列出的 + tasks.json 里有 `<编号>@SideStoryStage` 导航任务的同前缀关。"""
     out = set(a.listed)
     tp = tasks_file()
     m = _mtime(tp)
     if m is not None:
-        for name in _task_names(str(tp), m):
-            code, _, tail = name.partition("@")
-            if tail == "SideStoryStage" and code.split("-", 1)[0] in a.prefixes:
-                out.add(code)
+        index = _tasks_by_prefix(str(tp), m)
+        for prefix in a.prefixes:
+            out.update(index.get(prefix, ()))
     return frozenset(out)
-
-
-def _stage_rows() -> dict:
-    from maapilot.knowledge import stages
-    return stages._stage_table()
 
 
 def _zone_activity() -> dict[str, str]:
@@ -278,26 +285,27 @@ def _matches(a: Activity, s: dict) -> bool:
 
 def map_stages(a: Activity) -> Activity:
     """填上 stages：这期活动里 MAA 能导航的关在 stage_table 里的 stageId（只要普通难度的那份）。"""
+    from maapilot.knowledge import stages
     try:
-        rows = _stage_rows()
+        by_code = stages._by_code()
     except Exception:                                    # noqa: BLE001 - 没有数据表
         return a
-    vals = supported_values(a)
-    sids = tuple(sorted(sid for sid, s in rows.items()
-                        if s.get("stageType") == "ACTIVITY" and s.get("difficulty") == "NORMAL" and "#" not in sid
-                        and (s.get("code") or "") in vals and _matches(a, s)))
-    return Activity(**{**a.__dict__, "stages": sids})
+    sids = sorted(s["stageId"] for code in supported_values(a) for s in by_code.get(code, ())
+                  if s.get("stageType") == "ACTIVITY" and s.get("difficulty") == "NORMAL"
+                  and "#" not in s["stageId"] and _matches(a, s))
+    return replace(a, stages=tuple(sids))
 
 
 def current(at=None, server: str | None = None) -> list[Activity]:
     at = _at(at)
-    return [a for a in activities(server) if a.open_at(at)]
+    return [map_stages(a) for a in _activities(server) if a.open_at(at)]
 
 
 def for_stage(s: dict, server: str | None = None) -> Activity | None:
     """一条 stage_table 活动关属于文件里的哪期活动（不管开没开；有多个取最近开始的）。"""
-    hits = [a for a in activities(server) if _matches(a, s)]
-    return max(hits, key=lambda a: a.start) if hits else None
+    hits = (a for a in _activities(server) if _matches(a, s))
+    latest = max(hits, key=lambda a: a.start, default=None)
+    return map_stages(latest) if latest else None
 
 
 def _short(t: datetime) -> str:

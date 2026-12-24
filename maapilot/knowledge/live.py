@@ -18,6 +18,7 @@ from pathlib import Path
 from maapilot import paths
 from maapilot.oscompat import fs
 from maapilot.knowledge import sources
+from maapilot.knowledge._json import cached_json
 from maapilot.knowledge.sources import UpstreamFormat, need, need_keys
 
 PENGUIN_HOSTS = ("https://penguin-stats.io", "https://penguin-stats.cn")
@@ -212,11 +213,22 @@ def _penguin_snapshot(server: str) -> Path:
     return live_dir() / f"penguin-{server}-snapshot.jsonl"
 
 
-def _read_snapshot(path: Path, *, metadata_only: bool = False):
-    """从同一文件句柄读取时间戳和内容；查年龄只读第一行，不解析巨大的掉率表。"""
+def _snapshot_timestamp(f) -> datetime:
+    return _aware(datetime.fromisoformat(json.loads(f.readline())["fetched_at"]))
+
+
+def _decode_snapshot(path: Path):
+    """从同一文件句柄读取时间戳和内容，不能把不同代的快照混在一起。"""
     with path.open(encoding="utf-8") as f:
-        at = _aware(datetime.fromisoformat(json.loads(f.readline())["fetched_at"]))
-        return at, None if metadata_only else json.load(f)
+        return _snapshot_timestamp(f), json.load(f)
+
+
+def _read_snapshot(path: Path, *, metadata_only: bool = False):
+    """按文件版本缓存原始快照；查年龄只读第一行，不解析巨大的掉率表。"""
+    if metadata_only:
+        with path.open(encoding="utf-8") as f:
+            return _snapshot_timestamp(f), None
+    return cached_json(path, reader=_decode_snapshot)
 
 
 def _snapshot_age(path: Path, manifest: dict, name: str) -> datetime | None:
@@ -233,8 +245,15 @@ def ages(server: str = "CN", *, now: datetime | None = None) -> dict[str, float 
     """每个缓存文件距上次成功拉取的秒数；没拉到过为 None（`data sync --check` 报年龄用）。"""
     manifest, t = read_manifest(), _now(now)
     out = {}
-    for name in (stages_file(server), matrix_file(server)):
-        at = _snapshot_age(_penguin_snapshot(server), manifest, name)
+    names = (stages_file(server), matrix_file(server))
+    try:
+        at, _ = _read_snapshot(_penguin_snapshot(server), metadata_only=True)
+        stamps = (at, at)
+    except FileNotFoundError:
+        stamps = tuple(_fetched_at(manifest, name) for name in names)
+    except (OSError, ValueError, KeyError, TypeError):
+        stamps = (None, None)
+    for name, at in zip(names, stamps):
         out[name] = (t - at).total_seconds() if at else None
     if server in VALUES_SERVERS:
         at = _snapshot_age(live_dir() / VALUES_SNAPSHOT, manifest, VALUES_FILE)
@@ -254,7 +273,7 @@ def _known_items() -> set[str]:
 
 def _read_json(path: Path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return cached_json(path)
     except (OSError, ValueError):
         return None
 
@@ -287,11 +306,18 @@ def load(server: str = "CN", *, now: datetime | None = None) -> Live | None:
 
     values, values_at = None, None
     if server in VALUES_SERVERS:
+        # 只读时间戳即可淘汰旧值；若期间发生原子更新，完整快照
+        # 自带新的时间戳，仍须按实际读取的版本判断有效期。
+        snapshot_path = d / VALUES_SNAPSHOT
+        raw = None
         try:
-            values_at, raw = _read_snapshot(d / VALUES_SNAPSHOT)
+            values_at, _ = _read_snapshot(snapshot_path, metadata_only=True)
+            if t - values_at <= timedelta(days=VALUES_MAX_AGE_D):
+                values_at, raw = _read_snapshot(snapshot_path)
         except FileNotFoundError:
             values_at = _fetched_at(manifest, VALUES_FILE)
-            raw = _read_json(d / VALUES_FILE)
+            if values_at is not None and t - values_at <= timedelta(days=VALUES_MAX_AGE_D):
+                raw = _read_json(d / VALUES_FILE)
         except (OSError, ValueError, TypeError, KeyError):
             values_at, raw = None, None
         if values_at is not None and t - values_at <= timedelta(days=VALUES_MAX_AGE_D):

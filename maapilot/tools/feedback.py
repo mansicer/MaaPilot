@@ -223,12 +223,11 @@ def _plain(v, limit: int = 60):
 def last_daily() -> dict | None:
     """最近一次日常的骨架：每一项成败和错误代码。没跑过、报告读不懂 → None（不因为它起草不了）。"""
     try:
-        reports = sorted(r for r in paths.REPORTS.glob("*.json") if re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{4}", r.stem))
-        if not reports:
+        from maapilot.flows import report
+        latest = report.latest_record()
+        if latest is None:
             return None
-        d = common.read_json(reports[-1])
-        if not isinstance(d, dict):
-            return None
+        _, d = latest
         tasks = d.get("tasks") if isinstance(d.get("tasks"), list) else []
         failed = d.get("failed") if isinstance(d.get("failed"), list) else []
         handoff = d.get("handoff") if isinstance(d.get("handoff"), dict) else {}

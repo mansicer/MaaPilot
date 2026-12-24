@@ -12,7 +12,6 @@ import re
 import time
 from collections.abc import Callable, Mapping
 
-from maapilot import paths
 from maapilot.crew import overlays, reading
 from maapilot.crew.core import REF_W, Game
 from maapilot.knowledge import gamedata
@@ -35,8 +34,7 @@ class MasteryError(RuntimeError):
 
 def _skill_costs(name: str, skill: int) -> list[list[tuple[str, int]]]:
     """[[ (item, count) ... ] for M1, M2, M3 ] from the game data."""
-    ct = json.load(open(paths.DATA / "character_table.json", encoding="utf-8"))
-    items = json.load(open(paths.DATA / "item_table.json", encoding="utf-8"))["items"]
+    ct, items = gamedata._character_table(), gamedata._items()
     c = next(v for v in ct.values() if v["name"] == name)
     out = []
     for cond in c["skills"][skill - 1]["levelUpCostCond"]:

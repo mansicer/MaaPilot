@@ -38,6 +38,12 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
+def _near_word(t: str, word: str) -> bool:
+    # 已排除原样命中，最多差一个字。前两个字至少得保留一个；前后噪声不计，所以只限制下界。
+    return (allowed_distance(word) == 1 and len(t) >= len(word) - 1
+            and (word[0] in t or word[1] in t) and substring_distance(t, word) == 1)
+
+
 def best_word(text: str, vocab: Iterable[str]) -> str | None:
     """text 里认出的是 vocab 里的哪个词：
     - 有词原样出现在 text 里 → 其中最长的（"加工站B105" → 加工站）；
@@ -47,19 +53,24 @@ def best_word(text: str, vocab: Iterable[str]) -> str | None:
     exact = [w for w in words if w in t]
     if exact:
         return max(exact, key=len)
-    dist = {w: substring_distance(t, w) for w in words}
-    ok = {w: d for w, d in dist.items() if d <= allowed_distance(w)}
-    if not ok:
-        return None
-    m = min(ok.values())
-    best = [w for w, d in ok.items() if d == m]
-    return best[0] if len(best) == 1 else None
+    near = (w for w in words if _near_word(t, w))
+    first = next(near, None)
+    return first if next(near, None) is None else None
 
 
 def matches(text: str, word: str, vocab: Iterable[str] = ()) -> bool:
     """text 认作 word：`best_word(text, vocab ∪ {word}) == word`。
     vocab 写同一处可能出现的别的词（同一列表里的其他配方名、训练位的其他状态），免得把近似的别的词认成 word。"""
-    return best_word(text, [word, *vocab]) == word
+    t = _clean(text)
+    if not word:
+        return False
+    if word in t:
+        # 目标排在词表首位，同长度的原样命中不会胜过它。
+        return not any(len(w) > len(word) and w in t for w in vocab if w)
+    if not _near_word(t, word):
+        return False  # 目标本身就不符合，无需扫描整张干员表
+    # 目标差一个字；任何其他原样命中或同分候选都会使它落选。
+    return not any(w in t or _near_word(t, w) for w in vocab if w and w != word)
 
 
 # ---- 数字 -------------------------------------------------------------------------
