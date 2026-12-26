@@ -260,6 +260,61 @@ def test_annihilation_progress_from_campaign(tmp_path, monkeypatch):
     assert maa_cmd.annihilation_week()["capped"] is True
 
 
+
+@pytest.mark.parametrize("first_read", ["daily", "state", "legacy"])
+def test_annihilation_revalidates_skland_cap_after_week_rollover(fake, capsys, monkeypatch, first_read):
+    """换周时的旧满额不能让后续日常整周停止查森空岛。"""
+    from datetime import datetime
+    from maapilot.knowledge import calendar
+    from maapilot.flows.daily.tasks import _annihilation_skip
+    from maapilot.tools import maa_cmd
+
+    clock = datetime(2026, 12, 28, 3, 59, tzinfo=calendar.GAME_TZ)
+    monkeypatch.setattr(calendar, "to_game_tz", lambda at=None: at or clock)
+    monkeypatch.setattr(common, "now", lambda: clock)
+    assert maa_cmd.record_annihilation(5, 1800, drops_seen=True)["capped"]
+    assert maa_cmd.annihilation_week()["week"] == "2026-12-21"
+
+    _configure()
+    fake.info = json.loads(json.dumps(INFO))
+    fake.info["campaign"] = {"reward": {"current": 1800, "total": 1800}, "records": []}
+    clock = clock.replace(hour=4, minute=1)
+    if first_read == "state":
+        code, env, _ = run(capsys, "state", "skland")
+        assert code == 0, env
+    else:
+        assert _annihilation_skip() is not None         # 上游没提供数据所属的周，首次只能保守跳过
+    assert maa_cmd.annihilation_week()["week"] == "2026-12-28"
+    assert maa_cmd.annihilation_week()["capped"]
+    if first_read == "legacy":
+        old = maa_cmd.annihilation_week()
+        old.pop("cap_source")                        # 修复前持久化的满额记录也需要复查
+        common.write_json(paths.STATE / "annihilation.json", old)
+
+    # 日志没有识别到掉落并不是本地满额的证据。
+    assert maa_cmd.record_annihilation(1, 0, drops_seen=False)["capped"]
+
+    # 数据恢复前不额外消耗理智；下次日常仍只查一次并就此恢复。
+    fake.info_code = 10002
+    assert _annihilation_skip() is not None
+    fake.info_code = 0
+    fake.info["campaign"]["reward"]["current"] = 0
+    clock = clock.replace(day=29)
+    fake.calls.clear()
+    assert _annihilation_skip() is None
+    assert not maa_cmd.annihilation_week()["capped"]
+    assert maa_cmd.annihilation_week()["orundum"] == 0
+    assert sum(c["url"].startswith(skland.INFO_URL + "?") for c in fake.calls) == 1
+
+    # 本周已确知的本地上限不必重复查上游；上游真实满额仍然跳过。
+    fake.info["campaign"]["reward"]["current"] = 1800
+    assert _annihilation_skip() is not None
+    assert maa_cmd.record_annihilation(1, 0, drops_seen=True)["capped"]
+    assert skland_cmd.annihilation_progress()["current"] == 1800   # 主动读取也不会丢掉本地确认的来源
+    fake.calls.clear()
+    assert _annihilation_skip() is not None
+    assert not fake.calls
+
 def test_state_sanity_prefers_skland(fake, capsys, monkeypatch):
     """接了森空岛：state sanity 从森空岛读，不碰模拟器、不拿锁。"""
     from maapilot.tools import state
