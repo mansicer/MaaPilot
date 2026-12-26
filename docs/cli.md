@@ -297,9 +297,9 @@ maa-cli 用本项目自己的配置目录 `private/maa-config/`（经 `MAA_CONFI
 
 `fight` / `annihilation` 结束时用日志里最后一次的理智更新 `private/state/sanity.json`（`source: "maa-log"`）。
 `annihilation` 另有 `orundum_gained`（这次掉的合成玉）、`week`（本游戏周累计 `{runs, orundum}`）和 `weekly_capped`（本周合成玉已经拿满：打了、认出了掉落却没有合成玉，或累计到 1800）。
-每周记录在 `private/state/annihilation.json`（`{week, runs, orundum, capped, progress?}`，周一 04:00 清零）；`weekly_capped` 之后 `daily run` 跳过剿灭（`tasks` 里这一项 `skipped`）。
+每周记录在 `private/state/annihilation.json`（`{week, runs, orundum, capped, cap_source?, progress?}`，周一 04:00 清零）；`weekly_capped` 之后 `daily run` 跳过剿灭（`tasks` 里这一项 `skipped`）。
 接了森空岛时，游戏里的本周剿灭合成玉（`{current, total}`，比自己累加的准）以它为准覆盖 `orundum`、拿满就 `capped`，记在 `progress: {current, total, source: "skland", at}`：
-`state skland` 每次顺手记；`daily run` 判断要不要跳过剿灭前（自己的记录还没拿满时）也只为这个读一次森空岛（不碰模拟器、不改 `box.json`；读不到按自己的记录）。
+`state skland` 每次顺手记；`daily run` 判断要不要跳过剿灭前（还没拿满，或满额来自森空岛而非本地掉落时）也只为这个读一次森空岛（不碰模拟器、不改 `box.json`；读不到按已有记录）。森空岛换周后可能暂时返回旧满额，且没有剿灭数据的所属周；首次旧满额仍可能跳过，但下次日常会重新确认，避免整周卡在旧数据上。本地确认的满额不重复查询。
 剿灭没做成不另记：`daily run` 和别的项一样交回 agent，由它判断原因（不能代理、找不到入口、掉线），要用户决定的写进总结。
 
 失败退出码 1，`error.code`：`maa_failed`（`data.log`、`data.errors` 是日志里最后几行错误）、`offline`（日志里有 GameOffline：掉线 / 服务器维护，

@@ -257,10 +257,15 @@ def record_annihilation(times: int, got: int, *, drops_seen: bool) -> dict:
     掉落一样都没认出（日志没解析到）时不下结论，免得误判后整周不打。"""
     from maapilot import paths
     d = annihilation_week()
+    was_capped = d["capped"]
     d["runs"] += int(times or 0)
     d["orundum"] += int(got or 0)
-    if (times and not got and drops_seen) or d["orundum"] >= ORUNDUM_WEEKLY_CAP:
+    no_reward = times and not got and drops_seen
+    if no_reward or d["orundum"] >= ORUNDUM_WEEKLY_CAP:
         d["capped"] = True
+        # 不能仅凭已经从森空岛存下来的满额，把未认出掉落的执行也当成本地确认。
+        if no_reward or not was_capped:
+            d["cap_source"] = "maa"
     common.write_json(paths.STATE / "annihilation.json", d)
     return d
 
@@ -271,6 +276,10 @@ def note_annihilation_progress(current: int, total: int, *, source: str = "sklan
     d = annihilation_week()
     d["orundum"] = int(current)
     d["capped"] = int(current) >= int(total)
+    if not d["capped"]:
+        d.pop("cap_source", None)
+    elif d.get("cap_source") != "maa":
+        d["cap_source"] = source
     d["progress"] = {"current": int(current), "total": int(total), "source": source, "at": common.iso()}
     common.write_json(paths.STATE / "annihilation.json", d)
     return d
