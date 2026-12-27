@@ -158,7 +158,13 @@ def _annihilation_skip() -> str | None:
         w = annihilation_week()
     except Exception:
         return None
-    if not w.get("capped"):
+    p = w.get("progress") or {}
+    # 森空岛换周后可能短暂返回上周满额，接口没给剿灭数据的所属周。
+    # 外部满额每次日常再查一次；旧记录用当时的 progress 判断来源。
+    cap_source = w.get("cap_source")
+    if cap_source is None and p.get("source") == "skland" and p.get("total") and p.get("current", 0) >= p["total"]:
+        cap_source = "skland"
+    if not w.get("capped") or cap_source == "skland":
         try:                                            # 接了森空岛就问一下游戏里的本周进度（自己累加的数会漏）
             from maapilot.tools.skland_cmd import annihilation_progress
             if annihilation_progress() is not None:
